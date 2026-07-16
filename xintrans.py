@@ -256,19 +256,26 @@ def calc_jiandian_xyz(coordinates_data, drawing_id, pj, pj_view_index, rod_a_id,
     midl = ((start_01x + start_02x) / 2, (start_01y + start_02y) / 2)  # 计算301和302两个左端点的中点
     h = dist_points(midl, midr)  # 计算左中点到右中点的距离
     p_01l = (start_01x, start_01y)
-    a1 = dist_points(p_01l, midl)  # 计算301左端点到左中点的距离
-    shiji = abs(pj[drawing_id - 1][pj_view_index][1][1])  # 计算担架3与塔身相交的下端点的三维x坐标的值，也就是实际值
-    bili = shiji / a1  # 计算实际值/像素值的比例
+    a1 = dist_points(p_01l, midl)  # 起点侧一类杆件到起点中点的距离（起点侧像素半宽）
     p_01r = (end_01x, end_01y)
-    a2 = dist_points(p_01r, midr)
+    a2 = dist_points(p_01r, midr)  # 终点侧一类杆件到终点中点的距离（终点侧像素半宽）
+    shiji = abs(pj[drawing_id - 1][pj_view_index][1][1])  # 计算担架3与塔身相交的下端点的三维x坐标的值，也就是实际值
+    # 常规图纸：基座在起点侧，用起点侧半宽 a1 做像素→真实比例、终点侧半宽 a2 算 newy。
+    # 特例（如 7837/01）：两根一类杆件在起点处收拢，a1==0 会除零；此时基座实为终点侧，
+    # 回退用 a2 做比例、a1 算 newy。只有 a1==0 时才切换，其余图纸行为完全不变。
+    if a1 != 0:
+        base_half, apex_half = a1, a2
+    else:
+        base_half, apex_half = a2, a1
+    bili = shiji / base_half  # 计算实际值/像素值的比例
     # 生成尖点
     if (pj[drawing_id - 1][pj_view_index][1][0] > 0):  # if里面生成右边担架的尖点
         newx = pj[drawing_id - 1][pj_view_index][1][0] + h * bili
-        newy = -a2 * bili
+        newy = -apex_half * bili
         newz = pj[drawing_id - 1][pj_view_index][1][2]
     else:  # else生成左边担架的尖点
         newx = pj[drawing_id - 1][pj_view_index][1][0] - h * bili
-        newy = -a2 * bili
+        newy = -apex_half * bili
         newz = pj[drawing_id - 1][pj_view_index][1][2]
     return newx, newy, newz
 
@@ -546,7 +553,7 @@ jiedian = []
 ganjian = []
 
 
-def trans(file_path, drawing_id, data1, drawing_type):
+def trans(file_path, drawing_id, data1, drawing_type, id_offset=False):
     """
     参数:
         file_path: 包含三视图坐标数据的文件路径
@@ -589,12 +596,26 @@ def trans(file_path, drawing_id, data1, drawing_type):
         pj = [pj[i] for i in (1, 0, 3, 2, 5, 4, 7, 6)]
     elif drawing_type in "T7833":
         pj = [pj[i] for i in (0, 2)]
+    elif drawing_type in "7837":
+        pj = [pj[i] for i in (0, 2)]
 
-    jiandian_id = (drawing_id * 100 + 1) * 100
-    id_prefix = drawing_id + 2 if drawing_type == "T7833" else drawing_id  # T7833: 1→3, 2→4
+    if drawing_type == "7837" and drawing_id == 2 and len(pj) > 1 and len(pj[1]) >= 2:
+        pj[1][0], pj[1][1] = pj[1][1], pj[1][0]
+
+    print(pj)
+    # 担架编号偏移：担架和塔身合并的图纸（如 T7833/7837，塔身目录下存在 01.txt）担架从 3 号起，
+    # 需 +2（1→3, 2→4），保证担架和塔身的节点编号生成不会重复。是否偏移由调用方 work() 传入。
+    id_prefix = drawing_id + 2 if id_offset else drawing_id
     jiandian_id = (id_prefix * 100 + 1) * 100
 
-    if drawing_type == "T7833" or (drawing_id * 100 + 1 in coordinatesBottom_data):  # 处理下面的担架（非最上面的两个担架）
+    if drawing_type == "7837":
+        jiandian_id = (id_prefix * 100 + 1) * 100 + 70
+
+    # 特例：drawing_type 为 7837 且为 01.txt（drawing_id==1）时，强制走 else 分支（按最上层担架处理）
+    if (drawing_type == "7837" and drawing_id == 2) or (
+            not (drawing_type == "7837" and drawing_id == 1)
+            and (drawing_type == "T7833" or (drawing_id * 100 + 1 in coordinatesBottom_data))
+    ):  # 处理下面的担架（非最上面的两个担架）
 
         rod_front_a, rod_front_b = detect_main_rods_enhanced(coordinatesFront_data)
         rod_bottom_a, rod_bottom_b = detect_main_rods_enhanced(coordinatesBottom_data)
@@ -604,7 +625,7 @@ def trans(file_path, drawing_id, data1, drawing_type):
         # 本分支约定 rod_front_a 对应 pj 下端点(index1)、rod_front_b 对应 pj 上端点(index0)。
         # 但 T7833 中编号小的(如105)是上杆、编号大的(如107)是下杆，与约定相反，
         # 故对调 a/b，使 section2 的二类节点Y引用与 section5 的一类杆件接续都落到正确的上下端点。
-        if drawing_type == "T7833":
+        if drawing_type == "T7833" or (drawing_type == "7837" and drawing_id == 2):
             rod_front_a, rod_front_b = rod_front_b, rod_front_a
 
         rod_101_id, rod_102_id = rod_bottom_a, rod_bottom_b
@@ -1058,6 +1079,9 @@ def trans(file_path, drawing_id, data1, drawing_type):
         rod_bottom_a, rod_bottom_b = detect_main_rods_enhanced(coordinatesBottom_data)
         rod_overhead_a, rod_overhead_b = detect_main_rods_enhanced(coordinatesOverhead_data)
 
+        if drawing_type == "7837" and drawing_id == 1:
+            rod_front_a, rod_front_b = rod_front_b, rod_front_a
+
         rod_101_id, rod_102_id = rod_overhead_a, rod_overhead_b
         rod_103_id, rod_104_id = rod_bottom_a, rod_bottom_b
         main_rod_ids = [rod_101_id, rod_102_id, rod_103_id, rod_104_id, rod_front_a, rod_front_b]
@@ -1087,7 +1111,10 @@ def trans(file_path, drawing_id, data1, drawing_type):
         real_101 = get_real_x_of_jiaodian(coordinatesFront_data, drawing_id, jiaodian_101, newx, pj, rod_front_a, 1, 0)
         real_103 = get_real_x_of_jiaodian(coordinatesFront_data, drawing_id, jiaodian_103, newx, pj, rod_front_b, 0, 1)
 
-        if (pj[drawing_id - 1][1][1][0] > 0):
+        if drawing_type == "7837" and drawing_id == 1:
+            left_3d_id = f"{jiandian_id + 20}"  # 7837/01 正视图尖点在左端收拢点
+            right_3d_id = pj[drawing_id - 1][0][0]  # 与塔身相交端点
+        elif (pj[drawing_id - 1][1][1][0] > 0):
             left_3d_id = pj[drawing_id - 1][0][0]  # 301 与塔身相交端点
             right_3d_id = f"{jiandian_id + 20}"  # 尖点
         else:
@@ -1097,7 +1124,10 @@ def trans(file_path, drawing_id, data1, drawing_type):
         real_101 = mark_endpoint_for_real_points(real_101, coordinatesFront_data, rod_front_a, left_3d_id, right_3d_id,
                                                  yuzhi)
 
-        if (pj[drawing_id - 1][1][1][0] > 0):
+        if drawing_type == "7837" and drawing_id == 1:
+            left_3d_id = f"{jiandian_id + 20}"  # 7837/01 正视图尖点在左端收拢点
+            right_3d_id = pj[drawing_id - 1][1][0]  # 与塔身相交端点
+        elif (pj[drawing_id - 1][1][1][0] > 0):
             left_3d_id = pj[drawing_id - 1][1][0]  # 301 与塔身相交端点
             right_3d_id = f"{jiandian_id + 20}"  # 尖点
         else:
@@ -1191,7 +1221,10 @@ def trans(file_path, drawing_id, data1, drawing_type):
         real_102 = get_real_x_of_jiaodian(coordinatesOverhead_data, drawing_id, jiaodian_102, newx, pj, rod_102_id, 1,
                                           0)
 
-        if (pj[drawing_id - 1][1][1][0] > 0):
+        if drawing_type == "7837" and drawing_id == 1:
+            left_3d_id = f"{jiandian_id + 20}"  # 7837/01 顶视图尖点在左端收拢点
+            right_3d_id = pj[drawing_id - 1][0][0]  # 与塔身相交端点
+        elif (pj[drawing_id - 1][1][1][0] > 0):
             left_3d_id = pj[drawing_id - 1][0][0]  # 301 与塔身相交端点
             right_3d_id = f"{jiandian_id + 20}"  # 尖点
         else:
@@ -1201,7 +1234,10 @@ def trans(file_path, drawing_id, data1, drawing_type):
         real_101 = mark_endpoint_for_real_points(real_101, coordinatesOverhead_data, rod_101_id, left_3d_id,
                                                  right_3d_id, yuzhi)
 
-        if (pj[drawing_id - 1][1][1][0] > 0):
+        if drawing_type == "7837" and drawing_id == 1:
+            left_3d_id = f"{jiandian_id + 22}"  # 7837/01 顶视图尖点在左端收拢点
+            right_3d_id = str(int(pj[drawing_id - 1][0][0]) + 2)
+        elif (pj[drawing_id - 1][1][1][0] > 0):
             left_3d_id = str(int(pj[drawing_id - 1][0][0]) + 2)
             right_3d_id = f"{jiandian_id + 22}"  # 尖点
         else:
@@ -1283,7 +1319,10 @@ def trans(file_path, drawing_id, data1, drawing_type):
         real_103 = get_real_x_of_jiaodian(coordinatesBottom_data, drawing_id, jiaodian_103, newx, pj, rod_103_id, 1, 0)
         real_104 = get_real_x_of_jiaodian(coordinatesBottom_data, drawing_id, jiaodian_104, newx, pj, rod_104_id, 1, 0)
 
-        if (pj[drawing_id - 1][1][1][0] > 0):
+        if drawing_type == "7837" and drawing_id == 1:
+            left_3d_id = f"{jiandian_id + 20}"  # 7837/01 底视图尖点在左端收拢点
+            right_3d_id = pj[drawing_id - 1][1][0]  # 与塔身相交端点
+        elif (pj[drawing_id - 1][1][1][0] > 0):
             left_3d_id = pj[drawing_id - 1][1][0]  # 301 与塔身相交端点
             right_3d_id = f"{jiandian_id + 20}"  # 尖点
         else:
@@ -1292,7 +1331,10 @@ def trans(file_path, drawing_id, data1, drawing_type):
         real_103 = mark_endpoint_for_real_points(real_103, coordinatesBottom_data, rod_103_id, left_3d_id, right_3d_id,
                                                  yuzhi)
 
-        if (pj[drawing_id - 1][1][1][0] > 0):
+        if drawing_type == "7837" and drawing_id == 1:
+            left_3d_id = f"{jiandian_id + 22}"  # 7837/01 底视图尖点在左端收拢点
+            right_3d_id = str(int(pj[drawing_id - 1][1][0]) + 2)
+        elif (pj[drawing_id - 1][1][1][0] > 0):
             left_3d_id = str(int(pj[drawing_id - 1][1][0]) + 2)
             right_3d_id = f"{jiandian_id + 22}"
         else:
@@ -1509,14 +1551,29 @@ def trans(file_path, drawing_id, data1, drawing_type):
             if j.get("symmetry_type") == 2:
                 j["symmetry_type"] = 4
 
+    # ===== 7837 担架对称性生成 =====
+    if drawing_type == "7837":
+        for g in ganjian:
+            if g.get("symmetry_type") == 2:
+                g["symmetry_type"] = 4
+            elif g.get("symmetry_type") == 0:
+                g["symmetry_type"] = 1
+        for j in jiedian:
+            if j.get("symmetry_type") == 2:
+                j["symmetry_type"] = 4
 
-def work(file_path, data, drawing_type):
+
+def work(file_path, data, drawing_type, tashen_dir=None):
     txt_count = count_txt_files(file_path)
+
+    # 担架和塔身合并的图纸（塔身目录下存在 01.txt，如 T7833/7837）担架编号需偏移 +2，
+    # 避免担架与塔身的节点编号生成重复。
+    id_offset = bool(tashen_dir) and os.path.exists(os.path.join(tashen_dir, "01.txt"))
 
     for i in range(1, txt_count + 1):
         # specific_file_path = f"{file_path}\\0{i}.txt"   # windows
         specific_file_path = f"{file_path}/0{i}.txt"  # mac
-        trans(specific_file_path, i, data, drawing_type)
+        trans(specific_file_path, i, data, drawing_type, id_offset)
 
     # trans(f"{file_path}\\0{4}.txt", 4, data, drawing_type)
 

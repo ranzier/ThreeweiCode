@@ -11,7 +11,7 @@ from dual_view_core import (
     enforce_symmetry, match_support_slopes, build_support_models,
     plan_top_span, expand_to_top_span, correct_horizontals, align_to_top,
     extract_bases_front, extract_bases_side, reconstruct3d_front, reconstruct3d_right,
-    translate_model, center_props, 
+    translate_model, center_props,
     top_xmid_and_range, select_x_type, splice_models,
     generate_outputs, scale_by_member,
     build_vertical_reuse_aliases, apply_id_aliases,
@@ -21,14 +21,15 @@ from dual_view_core import (
 # ====== 拼接与定标开关 ======
 # 这些开关决定流程在“多模型拼接”和“全局定标”阶段的交互方式，方便交付他人时快速切换模式。
 AUTO_SPLICE_SELECTION = False  # True: 自动选择第一个模型作为基准; False: 运行时人工选择
-AUTO_SPLICE_BASE_INDEX = 0     # 自动模式下默认选择排序后的第 0 个模型作为塔身地基
-AUTO_SCALE_ENABLED = False     # True: 直接按 AUTO_SCALE_MEMBER_* 进行自动定标，跳过人工输入
-AUTO_SCALE_MEMBER_ID = "911"   # 自动定标时参考的杆件 ID，不存在则会退回人工模式
-AUTO_SCALE_MEMBER_LENGTH = 0.9 # 自动定标时该杆件在真实世界中的长度(米)
+AUTO_SPLICE_BASE_INDEX = 0  # 自动模式下默认选择排序后的第 0 个模型作为塔身地基
+AUTO_SCALE_ENABLED = False  # True: 直接按 AUTO_SCALE_MEMBER_* 进行自动定标，跳过人工输入
+AUTO_SCALE_MEMBER_ID = "911"  # 自动定标时参考的杆件 ID，不存在则会退回人工模式
+AUTO_SCALE_MEMBER_LENGTH = 0.9  # 自动定标时该杆件在真实世界中的长度(米)
 
 # 统一配置中文字体，保证 matplotlib 输出正常
 import matplotlib
 from matplotlib import font_manager
+
 
 def _setup_cjk_font():
     candidates = [
@@ -54,6 +55,7 @@ def _setup_cjk_font():
     else:
         print("[font] 未找到中文字体，将使用默认字体（中文可能显示为方块）。")
 
+
 _setup_cjk_font()
 
 # 类型别名（用于模型中心化）
@@ -63,19 +65,26 @@ Model3DData = Dict[str, Seg3D]
 Coord = Tuple[float, float]
 CoordDict = Dict[str, List[Coord]]
 
+
 # =====================================================================================
 # ====================== 新增：X型修正全流程（在 main.py 内自包含） =====================
 # =====================================================================================
 class _LineModel:
-    __slots__ = ("k","b","vertical_x","ymin","ymax")
+    __slots__ = ("k", "b", "vertical_x", "ymin", "ymax")
+
     def __init__(self, p1: Coord, p2: Coord):
-        x1,y1 = float(p1[0]), float(p1[1])
-        x2,y2 = float(p2[0]), float(p2[1])
-        self.ymin, self.ymax = (min(y1,y2), max(y1,y2))
-        if abs(x1-x2) < 1e-12:
-            self.k = None; self.b=None; self.vertical_x = x1
+        x1, y1 = float(p1[0]), float(p1[1])
+        x2, y2 = float(p2[0]), float(p2[1])
+        self.ymin, self.ymax = (min(y1, y2), max(y1, y2))
+        if abs(x1 - x2) < 1e-12:
+            self.k = None;
+            self.b = None;
+            self.vertical_x = x1
         else:
-            self.k = (y2-y1)/(x2-x1); self.b = y1 - self.k*x1; self.vertical_x=None
+            self.k = (y2 - y1) / (x2 - x1);
+            self.b = y1 - self.k * x1;
+            self.vertical_x = None
+
     def x_at(self, y: float) -> float:
         if self.vertical_x is not None:
             return float(self.vertical_x)
@@ -83,121 +92,154 @@ class _LineModel:
             return float("nan")
         return (float(y) - float(self.b)) / self.k
 
+
 def _models_from_supports(support_dict: CoordDict) -> List[_LineModel]:
     return [_LineModel(seg[0], seg[1]) for seg in support_dict.values()]
 
-def _extreme_x_at(models: List[_LineModel], y: float) -> Tuple[float,float]:
+
+def _extreme_x_at(models: List[_LineModel], y: float) -> Tuple[float, float]:
     xs = [m.x_at(y) for m in models]
     xs = [x for x in xs if math.isfinite(x)]
-    if not xs: return (0.0,0.0)
+    if not xs: return (0.0, 0.0)
     return (min(xs), max(xs))
 
+
 def _seg_slope(p1: Coord, p2: Coord) -> float:
-    dx = float(p2[0])-float(p1[0]); dy=float(p2[1])-float(p1[1])
-    if abs(dx) < 1e-9: return float("inf") if dy>=0 else -float("inf")
-    return dy/dx
+    dx = float(p2[0]) - float(p1[0]);
+    dy = float(p2[1]) - float(p1[1])
+    if abs(dx) < 1e-9: return float("inf") if dy >= 0 else -float("inf")
+    return dy / dx
+
 
 def _center_y(seg: List[Coord]) -> float:
-    return (float(seg[0][1])+float(seg[1][1]))/2.0
+    return (float(seg[0][1]) + float(seg[1][1])) / 2.0
 
-def _order_four(segA: List[Coord], segB: List[Coord], xmid: float) -> Tuple[Coord,Coord,Coord,Coord]:
-    def LR(p1:Coord,p2:Coord): return (p1,p2) if p1[0]<=p2[0] else (p2,p1)
-    A_L,A_R = LR(*segA); B_L,B_R = LR(*segB)
-    left_top  = A_L if A_L[1] <= B_L[1] else B_L
-    left_bot  = A_L if A_L[1] >  B_L[1] else B_L
+
+def _order_four(segA: List[Coord], segB: List[Coord], xmid: float) -> Tuple[Coord, Coord, Coord, Coord]:
+    def LR(p1: Coord, p2: Coord): return (p1, p2) if p1[0] <= p2[0] else (p2, p1)
+
+    A_L, A_R = LR(*segA);
+    B_L, B_R = LR(*segB)
+    left_top = A_L if A_L[1] <= B_L[1] else B_L
+    left_bot = A_L if A_L[1] > B_L[1] else B_L
     right_top = A_R if A_R[1] <= B_R[1] else B_R
-    right_bot = A_R if A_R[1] >  B_R[1] else B_R
+    right_bot = A_R if A_R[1] > B_R[1] else B_R
     return left_top, right_top, left_bot, right_bot
 
+
 class _XPair:
-    __slots__=("idA","idB","topL","topR","botL","botR","y_top","y_bot","fixed")
-    def __init__(self, idA:str, idB:str, topL:Coord, topR:Coord, botL:Coord, botR:Coord):
-        self.idA=idA; self.idB=idB
+    __slots__ = ("idA", "idB", "topL", "topR", "botL", "botR", "y_top", "y_bot", "fixed")
+
+    def __init__(self, idA: str, idB: str, topL: Coord, topR: Coord, botL: Coord, botR: Coord):
+        self.idA = idA;
+        self.idB = idB
         self.topL, self.topR, self.botL, self.botR = topL, topR, botL, botR
-        self.y_top = (topL[1]+topR[1])/2.0
-        self.y_bot = (botL[1]+botR[1])/2.0
+        self.y_top = (topL[1] + topR[1]) / 2.0
+        self.y_bot = (botL[1] + botR[1]) / 2.0
         self.fixed = {"topL": False, "topR": False, "botL": False, "botR": False}
+
 
 def _pair_in_view(x_dict: CoordDict, x_mid: Optional[float], overlap_thr: float = 0.65) -> List[_XPair]:
     if not x_dict: return []
-    pos=[]; neg=[]
+    pos = [];
+    neg = []
     for sid, seg in x_dict.items():
-        if _seg_slope(*seg) >= 0: pos.append((sid, seg))
-        else: neg.append((sid, seg))
-    pos.sort(key=lambda t:_center_y(t[1]))
-    neg.sort(key=lambda t:_center_y(t[1]))
-    i=j=0; pairs: List[_XPair]=[]
-    def yband(s):
-        y1,y2=sorted([s[0][1], s[1][1]]); return y1,y2
-    while i<len(pos) and j<len(neg):
-        sidA, sA = pos[i]; sidB, sB = neg[j]
-        ya1,ya2 = yband(sA); yb1,yb2 = yband(sB)
-        inter = max(0.0, min(ya2,yb2) - max(ya1,yb1))
-        union = max(ya2,yb2) - min(ya1,yb1)
-        overlap = inter/union if union>1e-9 else 0.0
-        if overlap >= overlap_thr:
-            topL, topR, botL, botR = _order_four(sA, sB, x_mid if x_mid is not None else (_center_y(sA)+_center_y(sB)))
-            pairs.append(_XPair(sidA, sidB, topL, topR, botL, botR))
-            i+=1; j+=1
-        elif _center_y(sA) < _center_y(sB):
-            i+=1
+        if _seg_slope(*seg) >= 0:
+            pos.append((sid, seg))
         else:
-            j+=1
+            neg.append((sid, seg))
+    pos.sort(key=lambda t: _center_y(t[1]))
+    neg.sort(key=lambda t: _center_y(t[1]))
+    i = j = 0;
+    pairs: List[_XPair] = []
+
+    def yband(s):
+        y1, y2 = sorted([s[0][1], s[1][1]]);
+        return y1, y2
+
+    while i < len(pos) and j < len(neg):
+        sidA, sA = pos[i];
+        sidB, sB = neg[j]
+        ya1, ya2 = yband(sA);
+        yb1, yb2 = yband(sB)
+        inter = max(0.0, min(ya2, yb2) - max(ya1, yb1))
+        union = max(ya2, yb2) - min(ya1, yb1)
+        overlap = inter / union if union > 1e-9 else 0.0
+        if overlap >= overlap_thr:
+            topL, topR, botL, botR = _order_four(sA, sB,
+                                                 x_mid if x_mid is not None else (_center_y(sA) + _center_y(sB)))
+            pairs.append(_XPair(sidA, sidB, topL, topR, botL, botR))
+            i += 1;
+            j += 1
+        elif _center_y(sA) < _center_y(sB):
+            i += 1
+        else:
+            j += 1
     pairs.sort(key=lambda p: p.y_top)  # y小更高
     return pairs
+
 
 def _hard_snap_for_view(pairs: List[_XPair], horizontals: CoordDict, support_models: List[_LineModel]):
     if not pairs: return
     # 最高两道横杆
-    items = sorted(horizontals.items(), key=lambda kv: (kv[1][0][1]+kv[1][1][1])/2.0)
-    H1 = items[0][1] if len(items)>=1 else None
-    H2 = items[1][1] if len(items)>=2 else None
+    items = sorted(horizontals.items(), key=lambda kv: (kv[1][0][1] + kv[1][1][1]) / 2.0)
+    H1 = items[0][1] if len(items) >= 1 else None
+    H2 = items[1][1] if len(items) >= 2 else None
     topP = pairs[0]
     if H1:
-        L,R = (H1[0], H1[1]) if H1[0][0]<=H1[1][0] else (H1[1], H1[0])
+        L, R = (H1[0], H1[1]) if H1[0][0] <= H1[1][0] else (H1[1], H1[0])
         topP.topL, topP.topR = L, R
-        topP.fixed["topL"] = True; topP.fixed["topR"] = True
+        topP.fixed["topL"] = True;
+        topP.fixed["topR"] = True
     if H2:
-        L,R = (H2[0], H2[1]) if H2[0][0]<=H2[1][0] else (H2[1], H2[0])
+        L, R = (H2[0], H2[1]) if H2[0][0] <= H2[1][0] else (H2[1], H2[0])
         topP.botL, topP.botR = L, R
-        topP.fixed["botL"] = True; topP.fixed["botR"] = True
+        topP.fixed["botL"] = True;
+        topP.fixed["botR"] = True
     # 最底一对的底端对齐到支撑底端
     botP = pairs[-1]
     bottoms = []
     for m in support_models:
-        yb=m.ymax; bottoms.append((m.x_at(yb), yb))
-    if len(bottoms)>=2:
-        bottoms.sort(key=lambda t:t[0])
+        yb = m.ymax;
+        bottoms.append((m.x_at(yb), yb))
+    if len(bottoms) >= 2:
+        bottoms.sort(key=lambda t: t[0])
         botP.botL, botP.botR = bottoms[0], bottoms[-1]
-        botP.fixed["botL"] = True; botP.fixed["botR"] = True
+        botP.fixed["botL"] = True;
+        botP.fixed["botR"] = True
 
 
-def _match_pairs(fpairs: List[_XPair], rpairs: List[_XPair], band_eps_rel: float=0.1, band_eps_abs: float=30.0):
+def _match_pairs(fpairs: List[_XPair], rpairs: List[_XPair], band_eps_rel: float = 0.1, band_eps_abs: float = 30.0):
     matched = []
-    used=set()
-    for i,f in enumerate(fpairs):
-        best=None
-        for j,r in enumerate(rpairs):
+    used = set()
+    for i, f in enumerate(fpairs):
+        best = None
+        for j, r in enumerate(rpairs):
             if j in used: continue
-            fh = f.y_bot - f.y_top; rh = r.y_bot - r.y_top
-            thr = max(band_eps_rel*max(fh,rh), band_eps_abs)
-            dt1=abs(f.y_top-r.y_top); dt2=abs(f.y_bot-r.y_bot)
-            if dt1<=thr and dt2<=thr:
-                cost = dt1+dt2
-                if best is None or cost<best[0]: best=(cost,j)
-        if best is not None: matched.append((i,best[1])); used.add(best[1])
-        else: matched.append((i,None))
+            fh = f.y_bot - f.y_top;
+            rh = r.y_bot - r.y_top
+            thr = max(band_eps_rel * max(fh, rh), band_eps_abs)
+            dt1 = abs(f.y_top - r.y_top);
+            dt2 = abs(f.y_bot - r.y_bot)
+            if dt1 <= thr and dt2 <= thr:
+                cost = dt1 + dt2
+                if best is None or cost < best[0]: best = (cost, j)
+        if best is not None:
+            matched.append((i, best[1])); used.add(best[1])
+        else:
+            matched.append((i, None))
     for j in range(len(rpairs)):
-        if j not in used: matched.append((None,j))
+        if j not in used: matched.append((None, j))
     return matched
 
 
 def _snap_adjacent_xpairs(pairs: List[_XPair], support_models: List[_LineModel],
-                    thr_y: float, use_projection: bool = True):
+                          thr_y: float, use_projection: bool = True):
     if not pairs or len(pairs) < 2:
         return pairs
     for i in range(1, len(pairs)):
-        up = pairs[i-1]; dn = pairs[i]
+        up = pairs[i - 1];
+        dn = pairs[i]
         dyL = abs(float(up.botL[1]) - float(dn.topL[1]))
         dyR = abs(float(up.botR[1]) - float(dn.topR[1]))
         if dyL > thr_y or dyR > thr_y:
@@ -216,10 +258,12 @@ def _snap_adjacent_xpairs(pairs: List[_XPair], support_models: List[_LineModel],
             y_bar = (yL + yR) / 2.0
             if use_projection and support_models:
                 xL, xR = _extreme_x_at(support_models, y_bar)
-                up.botL = (xL, y_bar); dn.topL = (xL, y_bar)
+                up.botL = (xL, y_bar);
+                dn.topL = (xL, y_bar)
             else:
                 x_bar = (float(up.botL[0]) + float(dn.topL[0])) / 2.0
-                up.botL = (x_bar, y_bar); dn.topL = (x_bar, y_bar)
+                up.botL = (x_bar, y_bar);
+                dn.topL = (x_bar, y_bar)
         if fix_upR and not fix_dnR:
             dn.topR = up.botR
         elif fix_dnR and not fix_upR:
@@ -230,11 +274,14 @@ def _snap_adjacent_xpairs(pairs: List[_XPair], support_models: List[_LineModel],
             y_bar = (yL + yR) / 2.0
             if use_projection and support_models:
                 xL, xR = _extreme_x_at(support_models, y_bar)
-                up.botR = (xR, y_bar); dn.topR = (xR, y_bar)
+                up.botR = (xR, y_bar);
+                dn.topR = (xR, y_bar)
             else:
                 x_bar = (float(up.botR[0]) + float(dn.topR[0])) / 2.0
-                up.botR = (x_bar, y_bar); dn.topR = (x_bar, y_bar)
+                up.botR = (x_bar, y_bar);
+                dn.topR = (x_bar, y_bar)
     return pairs
+
 
 def _pairs_to_dict(pairs: List[_XPair]) -> Dict[str, List[Coord]]:
     out: Dict[str, List[Coord]] = {}
@@ -260,9 +307,9 @@ def _point_to_segment_distance(p: Coord, a: Coord, b: Coord) -> float:
 
 
 def _classify_reference_tiers(
-    all_members: CoordDict,
-    class1_members: CoordDict,
-    tolerance: float = 35.0,
+        all_members: CoordDict,
+        class1_members: CoordDict,
+        tolerance: float = 35.0,
 ) -> Dict[str, Any]:
     """
     Classify rods with the same topology rule used by the single-view path.
@@ -338,6 +385,7 @@ def _classify_reference_tiers(
         "endpoint_hosts": endpoint_hosts,
     }
 
+
 # def _fix_xmembers(front_x: CoordDict, right_x: CoordDict,
 #                   front_support: CoordDict, right_support: CoordDict,
 #                   front_horizontal: CoordDict, right_horizontal: CoordDict,
@@ -391,7 +439,7 @@ def _fix_xmembers(front_x: CoordDict, right_x: CoordDict,
                   front_horizontal: CoordDict, right_horizontal: CoordDict,
                   front_x_mid: Optional[float], right_x_mid: Optional[float],
                   span_len_f: Optional[float], span_len_r: Optional[float],
-                  params: Optional[dict]=None):
+                  params: Optional[dict] = None):
     """
     【极简重构版】：
     废除所有 2D 阶段的强制对齐（_hard_snap）、相邻捏合（_snap_adjacent）和跨视图高度配对（_match_pairs）。
@@ -420,14 +468,13 @@ def _fix_xmembers(front_x: CoordDict, right_x: CoordDict,
         sk = str(k)
         if sk not in out_f:
             out_f[sk] = [(float(seg[0][0]), float(seg[0][1])), (float(seg[1][0]), float(seg[1][1]))]
-            
+
     for k, seg in (right_x or {}).items():
         sk = str(k)
         if sk not in out_r:
             out_r[sk] = [(float(seg[0][0]), float(seg[0][1])), (float(seg[1][0]), float(seg[1][1]))]
 
     return out_f, out_r, fpairs, rpairs
-
 
 
 def _drawing_sort_key(value):
@@ -484,7 +531,17 @@ def main(data_dir: str):
             front_raw_for_tiers = dict(front_raw)
             right_raw_for_tiers = dict(right_raw)
 
-            H_TOL = 1.0
+            # CAD horizontal members often carry a few drawing-unit Y offset.
+            # Scale the tolerance to this drawing while keeping it below the
+            # range where diagonal members could be classified as horizontal.
+            all_y_values = [
+                point[1]
+                for view in (front_raw, right_raw)
+                for segment in view.values()
+                for point in segment
+            ]
+            vertical_span = max(all_y_values) - min(all_y_values) if all_y_values else 0.0
+            H_TOL = min(25.0, max(10.0, vertical_span * 0.005))
             front_support = find_supports(front_raw)
             right_support = find_supports(right_raw)
 
@@ -497,11 +554,10 @@ def main(data_dir: str):
                 tol_y=H_TOL
             )
 
-
             front_rest = {k: v for k, v in front_raw.items()
-                    if k not in front_support and k not in front_horizontal}
+                          if k not in front_support and k not in front_horizontal}
             right_rest = {k: v for k, v in right_raw.items()
-                    if k not in right_support and k not in right_horizontal}
+                          if k not in right_support and k not in right_horizontal}
 
             front_support, front_horizontal = enforce_symmetry(front_support, front_horizontal)
             right_support, right_horizontal = enforce_symmetry(right_support, right_horizontal)
@@ -621,12 +677,14 @@ def main(data_dir: str):
 
             f_fixed: CoordDict = {}
             r_fixed: CoordDict = {}
-            front_sup_final2d: CoordDict = {}
-            right_sup_final2d: CoordDict = {}
-            front_horiz_final2d: CoordDict = {}
-            right_horiz_final2d: CoordDict = {}
+            front_sup_final2d: CoordDict = dict(front_support)
+            right_sup_final2d: CoordDict = dict(right_support)
+            front_horiz_final2d: CoordDict = dict(front_horizontal)
+            right_horiz_final2d: CoordDict = dict(right_horizontal)
             front_x_final2d: CoordDict = {}
             right_x_final2d: CoordDict = {}
+            front_remaining: CoordDict = {}
+            right_remaining: CoordDict = {}
             kept: Dict[str, CoordDict] = {}
             pending3d_2dpack: Dict[str, Dict[str, CoordDict]] = {}
             if front_x_type or right_x_type:
@@ -639,24 +697,20 @@ def main(data_dir: str):
                         front_x_mid, right_x_mid,
                         span_len_f, span_len_r,
                         params={
-                            "overlap_thr": 0.40, # 放宽重叠率，拯救所有的 X/K/V
+                            "overlap_thr": 0.40,  # 放宽重叠率，拯救所有的 X/K/V
                         }
                     )
-                    
+
                     # ⚠️ 删除了所有 _snap_adjacent_xpairs 和 median 计算的冗余代码！
                     # 原始坐标直接进入 3D 重建池！
-                    
+
                 except Exception as e:
                     print(f"  - 在对X型杆件复位时遇到异常：{e}")
                     f_fixed, r_fixed = {}, {}
 
-                # ... 保持后面的字典更新逻辑不变 ...
-                front_sup_final2d = dict(front_support)
-                right_sup_final2d = dict(right_support)
-                front_horiz_final2d = dict(front_horizontal)
-                right_horiz_final2d = dict(right_horizontal)
                 front_x_final2d = dict(f_fixed)
                 right_x_final2d = dict(r_fixed)
+
             # if front_x_type or right_x_type:
             #     try:
             #         f_fixed, r_fixed, fpairs, rpairs = _fix_xmembers(
@@ -693,52 +747,52 @@ def main(data_dir: str):
             #     front_x_final2d = dict(f_fixed)
             #     right_x_final2d = dict(r_fixed)
 
-                def _remaining(raw_dict, a, b, c):
-                    keys = set(raw_dict.keys()) - set(a.keys()) - set(b.keys()) - set(c.keys())
-                    return {k: raw_dict[k] for k in keys if k in raw_dict}
+            def _remaining(raw_dict, a, b, c):
+                keys = set(raw_dict.keys()) - set(a.keys()) - set(b.keys()) - set(c.keys())
+                return {k: raw_dict[k] for k in keys if k in raw_dict}
 
-                try:
-                    front_remaining = _remaining(front_raw, front_sup_final2d, front_horiz_final2d, front_x_final2d)
-                    right_remaining = _remaining(right_raw, right_sup_final2d, right_horiz_final2d, right_x_final2d)
+            try:
+                front_remaining = _remaining(front_raw, front_sup_final2d, front_horiz_final2d, front_x_final2d)
+                right_remaining = _remaining(right_raw, right_sup_final2d, right_horiz_final2d, right_x_final2d)
 
-                    kept = {
-                        "front_raw": front_remaining,
-                        "right_raw": right_remaining,
-                        "front_support": front_sup_final2d,
-                        "right_support": right_sup_final2d,
-                        "front_horizontal": front_horiz_final2d,
-                        "right_horizontal": right_horiz_final2d,
-                        "front_xmembers": front_x_final2d,
-                        "right_xmembers": right_x_final2d,
-                    }
+                kept = {
+                    "front_raw": front_remaining,
+                    "right_raw": right_remaining,
+                    "front_support": front_sup_final2d,
+                    "right_support": right_sup_final2d,
+                    "front_horizontal": front_horiz_final2d,
+                    "right_horizontal": right_horiz_final2d,
+                    "front_xmembers": front_x_final2d,
+                    "right_xmembers": right_x_final2d,
+                }
 
-                    pending3d_2dpack = {
-                        "front": {
-                            "support": front_sup_final2d,
-                            "horizontal": front_horiz_final2d,
-                            "xmembers": front_x_final2d,
-                        },
-                        "right": {
-                            "support": right_sup_final2d,
-                            "horizontal": right_horiz_final2d,
-                            "xmembers": right_x_final2d,
-                        },
-                    }
+                pending3d_2dpack = {
+                    "front": {
+                        "support": front_sup_final2d,
+                        "horizontal": front_horiz_final2d,
+                        "xmembers": front_x_final2d,
+                    },
+                    "right": {
+                        "support": right_sup_final2d,
+                        "horizontal": right_horiz_final2d,
+                        "xmembers": right_x_final2d,
+                    },
+                }
 
-                    print("  - 数据保留摘要：")
-                    print(f"    原始(剩余) 正面/侧面: {len(front_remaining)}/{len(right_remaining)}")
-                    print(f"    支撑 正面/侧面: {len(front_sup_final2d)}/{len(right_sup_final2d)}")
-                    print(f"    横向 正面/侧面: {len(front_horiz_final2d)}/{len(right_horiz_final2d)}")
-                    print(f"    X型  正面/侧面: {len(front_x_final2d)}/{len(right_x_final2d)}")
+                print("  - 数据保留摘要：")
+                print(f"    原始(剩余) 正面/侧面: {len(front_remaining)}/{len(right_remaining)}")
+                print(f"    支撑 正面/侧面: {len(front_sup_final2d)}/{len(right_sup_final2d)}")
+                print(f"    横向 正面/侧面: {len(front_horiz_final2d)}/{len(right_horiz_final2d)}")
+                print(f"    X型  正面/侧面: {len(front_x_final2d)}/{len(right_x_final2d)}")
 
-                except Exception as e:
-                    print(f"  - [警告] 数据保留结构构建失败：{e}")
-                    kept = {}
-                    pending3d_2dpack = {}
+            except Exception as e:
+                print(f"  - [警告] 数据保留结构构建失败：{e}")
+                kept = {}
+                pending3d_2dpack = {}
 
             # class2_front = dict(f_fixed)
             # class2_right = dict(r_fixed)
-                        # === 核心修复：拯救被丢弃的 K型/V型 辅助斜材 ===
+            # === 核心修复：拯救被丢弃的 K型/V型 辅助斜材 ===
             # 将 f_fixed (标准的交叉X型) 与 front_remaining (未交叉/半宽的辅材) 合并
             # 保证图纸上画了的所有斜材，一根不少地进入 3D 重建池
             class2_front = {**f_fixed, **front_remaining}
@@ -760,13 +814,13 @@ def main(data_dir: str):
             if fbases is None or sbases is None:
                 print("  - 错误：无法提取基座点，跳过。")
                 continue
-                        # ===== 调试输出 =====
-#             print("front bases:", fbases)
-#             print("side bases:", sbases)
-# # ===================
-#             print("front_total keys:", list(front_total.keys())[:10])
-#             print("right_total keys:", list(right_total.keys())[:10])
-            
+                # ===== 调试输出 =====
+            #             print("front bases:", fbases)
+            #             print("side bases:", sbases)
+            # # ===================
+            #             print("front_total keys:", list(front_total.keys())[:10])
+            #             print("right_total keys:", list(right_total.keys())[:10])
+
             f3d = reconstruct3d_front(front_total, front_support, front_horizontal, sbases)
             r3d = reconstruct3d_right(right_total, right_support, right_horizontal, fbases)
 
@@ -801,13 +855,13 @@ def main(data_dir: str):
         if not AUTO_SPLICE_SELECTION:
             print("\n" + "=" * 50)
             print("检测到多个模型，请选择作为拼接基准的模型：")
-            model_keys = list(all_models_data.keys())
+            model_keys = sorted(all_models_data.keys(), key=_drawing_sort_key)
             for idx, key in enumerate(model_keys):
                 print(f"  [{idx}] {key}")
             # 交互式读取用户输入：用于明确哪一段塔身作为整个拼接链的起点
             while True:
                 try:
-                    sel = input(f"请输入基准模型序号 (0-{len(model_keys)-1}, 默认0): ").strip()
+                    sel = input(f"请输入基准模型序号 (0-{len(model_keys) - 1}, 默认0): ").strip()
                     if not sel:
                         base_idx = 0
                         break
@@ -829,7 +883,7 @@ def main(data_dir: str):
     elif len(all_models_data) == 1:
         model_data = list(all_models_data.values())[0]
         spliced_f3d, spliced_r3d = model_data['f3d'], model_data['r3d']
-    
+
     # 1. 修复字典覆盖，保留 F_ 和 R_ 前缀
     final_coords_map = {**spliced_f3d, **spliced_r3d}
 
@@ -850,7 +904,7 @@ def main(data_dir: str):
                     print(f"  - [警告] 自动定标失败：{exc}")
             else:
                 print(f"  - [警告] 自动定标失败：未找到杆件 {AUTO_SCALE_MEMBER_ID}")
-                
+
         if manual_scale_needed:
             while True:
                 try:
@@ -862,10 +916,10 @@ def main(data_dir: str):
                     if not target_id:
                         print("  - 已跳过手动缩放。")
                         break
-                    
+
                     # 3. 手动输入查找兼容前缀
                     search_id = f"F_{target_id}" if f"F_{target_id}" in final_coords_map else f"R_{target_id}"
-                    
+
                     if search_id not in final_coords_map:
                         print(f"  - 错误：杆件ID '{target_id}' 不存在。")
                         continue
@@ -879,52 +933,52 @@ def main(data_dir: str):
                     )
                     print("  - 定标完成。")
                     break
-    # final_coords_map = {**{k.replace("F_", ""): v for k, v in spliced_f3d.items()},
-    #                 **{k.replace("R_", ""): v for k, v in spliced_r3d.items()}}
+                    # final_coords_map = {**{k.replace("F_", ""): v for k, v in spliced_f3d.items()},
+                    #                 **{k.replace("R_", ""): v for k, v in spliced_r3d.items()}}
 
-    # if final_coords_map:
-    #     print("\n" + "=" * 50 + "\n双视图模型全局缩放步骤\n" + "=" * 50)
-    #     manual_scale_needed = True
-    #     if AUTO_SCALE_ENABLED:
-    #         auto_id = AUTO_SCALE_MEMBER_ID
-    #         if auto_id in final_coords_map:
-    #             try:
-    #                 final_coords_map = scale_by_member(
-    #                     final_coords_map,
-    #                     auto_id,
-    #                     AUTO_SCALE_MEMBER_LENGTH,
-    #                 )
-    #                 print(
-    #                     f"  - 自动定标：杆件 {auto_id} 长度 {AUTO_SCALE_MEMBER_LENGTH}m"
-    #                 )
-    #                 manual_scale_needed = False
-    #             except Exception as exc:
-    #                 print(f"  - [警告] 自动定标失败：{exc}")
-    #         else:
-    #             print(
-    #                 f"  - [警告] 自动定标失败：未找到杆件 {auto_id}"
-    #             )
-    #     if manual_scale_needed:
-    #         while True:
-    #             try:
-    #                 target_id = input(
-    #                     "请输入用于定标的双视图杆件ID (直接回车可跳过): "
-    #                 ).strip()
-    #                 if not target_id:
-    #                     print("  - 已跳过手动缩放。")
-    #                     break
-    #                 if target_id not in final_coords_map:
-    #                     print(f"  - 错误：杆件ID '{target_id}' 不存在。")
-    #                     continue
-    #                 real_length = float(
-    #                     input(f"请输入杆件 '{target_id}' 的真实长度 (单位: 米): ")
-    #                 )
-    #                 final_coords_map = scale_by_member(
-    #                     final_coords_map,
-    #                     target_id,
-    #                     real_length,
-    #                 )
-    #                 print("  - 定标完成。")
+                    # if final_coords_map:
+                    #     print("\n" + "=" * 50 + "\n双视图模型全局缩放步骤\n" + "=" * 50)
+                    #     manual_scale_needed = True
+                    #     if AUTO_SCALE_ENABLED:
+                    #         auto_id = AUTO_SCALE_MEMBER_ID
+                    #         if auto_id in final_coords_map:
+                    #             try:
+                    #                 final_coords_map = scale_by_member(
+                    #                     final_coords_map,
+                    #                     auto_id,
+                    #                     AUTO_SCALE_MEMBER_LENGTH,
+                    #                 )
+                    #                 print(
+                    #                     f"  - 自动定标：杆件 {auto_id} 长度 {AUTO_SCALE_MEMBER_LENGTH}m"
+                    #                 )
+                    #                 manual_scale_needed = False
+                    #             except Exception as exc:
+                    #                 print(f"  - [警告] 自动定标失败：{exc}")
+                    #         else:
+                    #             print(
+                    #                 f"  - [警告] 自动定标失败：未找到杆件 {auto_id}"
+                    #             )
+                    #     if manual_scale_needed:
+                    #         while True:
+                    #             try:
+                    #                 target_id = input(
+                    #                     "请输入用于定标的双视图杆件ID (直接回车可跳过): "
+                    #                 ).strip()
+                    #                 if not target_id:
+                    #                     print("  - 已跳过手动缩放。")
+                    #                     break
+                    #                 if target_id not in final_coords_map:
+                    #                     print(f"  - 错误：杆件ID '{target_id}' 不存在。")
+                    #                     continue
+                    #                 real_length = float(
+                    #                     input(f"请输入杆件 '{target_id}' 的真实长度 (单位: 米): ")
+                    #                 )
+                    #                 final_coords_map = scale_by_member(
+                    #                     final_coords_map,
+                    #                     target_id,
+                    #                     real_length,
+                    #                 )
+                    #                 print("  - 定标完成。")
                     break
                 except ValueError:
                     print("  - 错误：请输入有效的数字长度。")
@@ -969,6 +1023,7 @@ def main(data_dir: str):
     )
 
     return ganjian_final, jiedian_final, pinjie_final
+
 
 if __name__ == "__main__":
     default_data_directory = r"d:/SanWei/project/2d_coordinate"
