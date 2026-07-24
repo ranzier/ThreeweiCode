@@ -2,6 +2,7 @@ import math
 import os
 from collections import defaultdict
 from get_first_ganjian_id import detect_main_rods_enhanced
+from stretcher_geometry import get_main_rod_connection_geometry
 
 
 def count_txt_files(folder_path):
@@ -549,6 +550,79 @@ def find_missing_members(ganjian, coordinates_data, main_rod_ids):
     return missing_members, existing_member_ids
 
 
+def detect_main_rods_for_781(coordinates_data, top_k=2):
+    """
+    781 的一类杆件编号含下划线，exec 后会变成 1051/1071 这类整数。
+    现有检测会因“编号最小”规则回退到短杆；781 只按长度取最长两根。
+    """
+    rods = []
+    for rod_id, points in (coordinates_data or {}).items():
+        if len(points) != 2:
+            continue
+        rods.append((rod_id, dist_points(points[0], points[1])))
+    rods.sort(key=lambda item: item[1], reverse=True)
+    result = [rod_id for rod_id, _length in rods[:top_k]]
+    return sorted(result, key=lambda x: int(x) if str(x).isdigit() else str(x))
+
+
+def detect_main_rods_by_type(coordinates_data, drawing_type):
+    if drawing_type == "781":
+        return detect_main_rods_for_781(coordinates_data)
+    return detect_main_rods_enhanced(coordinates_data)
+
+
+def is_diagonal_rod_above_horizontal_rod(coordinates_data, rod_a_id, rod_b_id):
+    """根据正视图两根一类杆件的上下关系判断担架转换分支。"""
+    rods = []
+    for rod_id in (rod_a_id, rod_b_id):
+        points = coordinates_data.get(rod_id)
+        if not points or len(points) != 2:
+            raise ValueError(f"正视图一类杆件 {rod_id} 缺少两个有效端点")
+
+        p1, p2 = points
+        length = dist_points(p1, p2)
+        if length == 0:
+            raise ValueError(f"正视图一类杆件 {rod_id} 是零长度杆件")
+
+        # 相对杆长的竖向变化越小，越接近水平杆。
+        vertical_ratio = abs(p2[1] - p1[1]) / length
+        rods.append((vertical_ratio, rod_id, points))
+
+    rods.sort(key=lambda item: item[0])
+    if math.isclose(rods[0][0], rods[1][0], abs_tol=1e-9):
+        raise ValueError(
+            f"正视图一类杆件 {rod_a_id}、{rod_b_id} 无法区分水平杆和斜杆"
+        )
+
+    _, horizontal_id, horizontal_points = rods[0]
+    _, diagonal_id, diagonal_points = rods[1]
+    overlap_left = max(
+        min(point[0] for point in horizontal_points),
+        min(point[0] for point in diagonal_points),
+    )
+    overlap_right = min(
+        max(point[0] for point in horizontal_points),
+        max(point[0] for point in diagonal_points),
+    )
+    if overlap_left >= overlap_right:
+        raise ValueError(
+            f"正视图水平杆 {horizontal_id} 与斜杆 {diagonal_id} 没有有效的公共 X 区间"
+        )
+
+    compare_x = (overlap_left + overlap_right) / 2
+
+    def y_at_x(points, x):
+        (x1, y1), (x2, y2) = points
+        if x1 == x2:
+            raise ValueError("正视图一类杆件为竖直杆，无法按 X 坐标比较上下位置")
+        return y1 + (x - x1) * (y2 - y1) / (x2 - x1)
+
+    # 图像坐标的 Y 轴向下，斜杆 Y 更小表示它位于水平杆上方。
+    horizontal_y = y_at_x(horizontal_points, compare_x)
+    diagonal_y = y_at_x(diagonal_points, compare_x)
+    return diagonal_y < horizontal_y
+
+
 jiedian = []
 ganjian = []
 
@@ -588,21 +662,15 @@ def trans(file_path, drawing_id, data1, drawing_type, id_offset=False):
         pj.append(positive_group)
         pj.append(negative_group)
 
-    # ===== J1 担架索引修正 =====
+    # ===== 担架索引修正 =====
     if drawing_type in ("J1", "Z1"):
         # 原 pj 是 8 个担架，这里只取 0,2,4,6 对应的
         pj = [pj[i] for i in (0, 2, 4, 6)]
     elif drawing_type in ("J3", "J4"):
         pj = [pj[i] for i in (1, 0, 3, 2, 5, 4, 7, 6)]
-    elif drawing_type in "T7833":
-        pj = [pj[i] for i in (0, 2)]
-    elif drawing_type in "7837":
+    elif drawing_type in ("T7833", "781", "7837"):
         pj = [pj[i] for i in (0, 2)]
 
-    if drawing_type == "7837" and drawing_id == 2 and len(pj) > 1 and len(pj[1]) >= 2:
-        pj[1][0], pj[1][1] = pj[1][1], pj[1][0]
-
-    print(pj)
     # 担架编号偏移：担架和塔身合并的图纸（如 T7833/7837，塔身目录下存在 01.txt）担架从 3 号起，
     # 需 +2（1→3, 2→4），保证担架和塔身的节点编号生成不会重复。是否偏移由调用方 work() 传入。
     id_prefix = drawing_id + 2 if id_offset else drawing_id
@@ -611,22 +679,26 @@ def trans(file_path, drawing_id, data1, drawing_type, id_offset=False):
     if drawing_type == "7837":
         jiandian_id = (id_prefix * 100 + 1) * 100 + 70
 
-    # 特例：drawing_type 为 7837 且为 01.txt（drawing_id==1）时，强制走 else 分支（按最上层担架处理）
-    if (drawing_type == "7837" and drawing_id == 2) or (
-            not (drawing_type == "7837" and drawing_id == 1)
-            and (drawing_type == "T7833" or (drawing_id * 100 + 1 in coordinatesBottom_data))
-    ):  # 处理下面的担架（非最上面的两个担架）
+    rod_front_a, rod_front_b = detect_main_rods_by_type(coordinatesFront_data, drawing_type)
+    _, upper_front_rod, lower_front_rod = get_main_rod_connection_geometry(
+        coordinatesFront_data,
+        rod_front_a,
+        rod_front_b,
+    )
+    diagonal_rod_is_above = is_diagonal_rod_above_horizontal_rod(
+        coordinatesFront_data,
+        rod_front_a,
+        rod_front_b,
+    )
 
-        rod_front_a, rod_front_b = detect_main_rods_enhanced(coordinatesFront_data)
-        rod_bottom_a, rod_bottom_b = detect_main_rods_enhanced(coordinatesBottom_data)
-        rod_overhead_a, rod_overhead_b = detect_main_rods_enhanced(coordinatesOverhead_data)
+    # 正视图斜杆在水平杆上方时走 if 分支，在水平杆下方时走 else 分支。
+    if diagonal_rod_is_above:
 
-        # T7833 正视图一类杆件方向修正：
-        # 本分支约定 rod_front_a 对应 pj 下端点(index1)、rod_front_b 对应 pj 上端点(index0)。
-        # 但 T7833 中编号小的(如105)是上杆、编号大的(如107)是下杆，与约定相反，
-        # 故对调 a/b，使 section2 的二类节点Y引用与 section5 的一类杆件接续都落到正确的上下端点。
-        if drawing_type == "T7833" or (drawing_type == "7837" and drawing_id == 2):
-            rod_front_a, rod_front_b = rod_front_b, rod_front_a
+        rod_bottom_a, rod_bottom_b = detect_main_rods_by_type(coordinatesBottom_data, drawing_type)
+        rod_overhead_a, rod_overhead_b = detect_main_rods_by_type(coordinatesOverhead_data, drawing_type)
+
+        # 本分支约定 a 对应下连接点(index1)，b 对应上连接点(index0)。
+        rod_front_a, rod_front_b = lower_front_rod, upper_front_rod
 
         rod_101_id, rod_102_id = rod_bottom_a, rod_bottom_b
         rod_103_id, rod_104_id = rod_overhead_a, rod_overhead_b
@@ -1075,12 +1147,11 @@ def trans(file_path, drawing_id, data1, drawing_type, id_offset=False):
 
     else:
 
-        rod_front_a, rod_front_b = detect_main_rods_enhanced(coordinatesFront_data)
-        rod_bottom_a, rod_bottom_b = detect_main_rods_enhanced(coordinatesBottom_data)
-        rod_overhead_a, rod_overhead_b = detect_main_rods_enhanced(coordinatesOverhead_data)
+        rod_bottom_a, rod_bottom_b = detect_main_rods_by_type(coordinatesBottom_data, drawing_type)
+        rod_overhead_a, rod_overhead_b = detect_main_rods_by_type(coordinatesOverhead_data, drawing_type)
 
-        if drawing_type == "7837" and drawing_id == 1:
-            rod_front_a, rod_front_b = rod_front_b, rod_front_a
+        # 本分支约定 a 对应上连接点(index0)，b 对应下连接点(index1)。
+        rod_front_a, rod_front_b = upper_front_rod, lower_front_rod
 
         rod_101_id, rod_102_id = rod_overhead_a, rod_overhead_b
         rod_103_id, rod_104_id = rod_bottom_a, rod_bottom_b
@@ -1541,7 +1612,7 @@ def trans(file_path, drawing_id, data1, drawing_type, id_offset=False):
                 j["symmetry_type"] = 4
 
     # ===== T7833 担架对称性生成 =====
-    if drawing_type == "T7833" and drawing_id == 2:
+    if drawing_type in ("T7833", "781") and drawing_id == 2:
         for g in ganjian[ganjian_start:]:
             if g.get("symmetry_type") == 2:
                 g["symmetry_type"] = 4

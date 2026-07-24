@@ -270,9 +270,15 @@ def correct_single_lines(lines01_ganjian, lines01_jiedian, lines0201_ganjian, li
         except (TypeError, ValueError):
             return z1 == z2
 
-    def _remap_token(value, alias_prefix_map):
+    def _remap_token(value, alias_prefix_map, alias_node_map):
         if not isinstance(value, str) or len(value) < 2:
             return value
+
+        if value in alias_node_map:
+            return alias_node_map[value]
+
+        if value.startswith("1") and value[1:] in alias_node_map:
+            return f"1{alias_node_map[value[1:]]}"
 
         prefix = value[:-1]
         suffix = value[-1]
@@ -287,6 +293,87 @@ def correct_single_lines(lines01_ganjian, lines01_jiedian, lines0201_ganjian, li
                 return f"1{alias_prefix_map[raw_prefix]}{raw_suffix}"
 
         return value
+
+    node_lookup = {
+        str(node.get("node_id", "")): node
+        for node in lines0201_jiedian
+    }
+
+    def _resolved_xyz(node_id, resolving=None):
+        """Resolve an in-sheet type-12 node before selecting a seam alias."""
+        node_id = str(node_id)
+        resolving = set() if resolving is None else resolving
+        if node_id in resolving:
+            return None
+
+        node = node_lookup.get(node_id)
+        if node is None:
+            return None
+
+        values = [node.get(key) for key in ("X", "Y", "Z")]
+        ref_indexes = [index for index, value in enumerate(values) if isinstance(value, str)]
+        if not ref_indexes:
+            try:
+                return tuple(float(value) for value in values)
+            except (TypeError, ValueError):
+                return None
+        if len(ref_indexes) != 2:
+            return None
+
+        real_index = next(index for index in range(3) if index not in ref_indexes)
+        try:
+            real_value = float(values[real_index])
+        except (TypeError, ValueError):
+            return None
+
+        point_a = _resolved_xyz(values[ref_indexes[0]], resolving | {node_id})
+        point_b = _resolved_xyz(values[ref_indexes[1]], resolving | {node_id})
+        if point_a is None or point_b is None:
+            return None
+
+        span = point_b[real_index] - point_a[real_index]
+        if abs(span) < 1e-9:
+            return None
+        ratio = (real_value - point_a[real_index]) / span
+        return tuple(
+            real_value if index == real_index
+            else point_a[index] + ratio * (point_b[index] - point_a[index])
+            for index in range(3)
+        )
+
+    def _matching_symmetry_id(source_node, target_node):
+        """Return the target-family node whose symmetry image matches source."""
+        target_id = str(target_node["node_id"])
+        try:
+            sx, sy = float(source_node["X"]), float(source_node["Y"])
+        except (TypeError, ValueError):
+            resolved = _resolved_xyz(source_node.get("node_id", ""))
+            if resolved is None:
+                return target_id
+            sx, sy = resolved[0], resolved[1]
+        try:
+            tx, ty = float(target_node["X"]), float(target_node["Y"])
+        except (TypeError, ValueError):
+            return target_id
+
+        candidates = {
+            "0": (tx, ty),
+            "1": (-tx, ty),
+            "2": (tx, -ty),
+            "3": (-tx, -ty),
+        }
+        suffix = min(
+            candidates,
+            key=lambda key: (sx - candidates[key][0]) ** 2 + (sy - candidates[key][1]) ** 2,
+        )
+        return f"{target_id[:-1]}{suffix}"
+
+    def _replace_member_endpoint(old_node_id, new_node_id):
+        for member in lines0201_ganjian:
+            if str(member["node1_id"]) == old_node_id:
+                member["node1_id"] = new_node_id
+            if str(member["node2_id"]) == old_node_id:
+                member["node2_id"] = new_node_id
 
     def _member_base(member_id):
         text = str(member_id)
@@ -303,6 +390,7 @@ def correct_single_lines(lines01_ganjian, lines01_jiedian, lines0201_ganjian, li
     max_z = max_z_node["Z"]
 
     alias_prefix_map = {}
+    alias_node_map = {}
     merged_node_ids = set()
     protected_prefixes = set()
     node_id_set = {str(node.get("node_id", "")) for node in lines0201_jiedian}
@@ -333,42 +421,48 @@ def correct_single_lines(lines01_ganjian, lines01_jiedian, lines0201_ganjian, li
         temp_id = str(node["node_id"])
         temp_prefix = temp_id[:-1]
 
+        # Side-face nodes are physical rotations.  Sharing a height with a
+        # main-leg endpoint does not make them the same node.
+        if node.get("_view_face") == "side":
+            continue
+
+        # Type-12 endpoints already lie on their host member by reference.
+        # Replacing them solely because they share a support-end height can
+        # collapse distinct left/right attachments into one node family.
+        if node.get("node_type") == 12:
+            continue
+
         if temp_prefix in protected_prefixes:
             continue
 
         if _z_equal(node["Z"], min_z):
-            alias_prefix_map[temp_prefix] = min_id[:-1]
+            target_id = _matching_symmetry_id(node, min_z_node)
+            alias_node_map[temp_id] = target_id
+            if target_id[-1] == temp_id[-1]:
+                alias_prefix_map[temp_prefix] = min_id[:-1]
             merged_node_ids.add(temp_id)
-            for member in lines0201_ganjian:
-                n1_str = str(member["node1_id"])
-                if len(n1_str) >= 1 and n1_str[:-1] == temp_prefix:
-                    member["node1_id"] = f"{min_id[:-1]}{n1_str[-1]}"
-                n2_str = str(member["node2_id"])
-                if len(n2_str) >= 1 and n2_str[:-1] == temp_prefix:
-                    member["node2_id"] = f"{min_id[:-1]}{n2_str[-1]}"
+            _replace_member_endpoint(temp_id, target_id)
 
         elif _z_equal(node["Z"], max_z):
-            alias_prefix_map[temp_prefix] = max_id[:-1]
+            target_id = _matching_symmetry_id(node, max_z_node)
+            alias_node_map[temp_id] = target_id
+            if target_id[-1] == temp_id[-1]:
+                alias_prefix_map[temp_prefix] = max_id[:-1]
             merged_node_ids.add(temp_id)
-            for member in lines0201_ganjian:
-                n1_str = str(member["node1_id"])
-                if len(n1_str) >= 1 and n1_str[:-1] == temp_prefix:
-                    member["node1_id"] = f"{max_id[:-1]}{n1_str[-1]}"
-                n2_str = str(member["node2_id"])
-                if len(n2_str) >= 1 and n2_str[:-1] == temp_prefix:
-                    if len(n2_str) >= 2 and n2_str[-2] == '1':
-                        member["node2_id"] = f"{max_id[:-1]}{n2_str[-1]}"
-                    elif len(n2_str) >= 2 and n2_str[-2] == '2':
-                        member["node2_id"] = f"{max_id[:-1]}{int(int(n2_str[-1]) / 3 + 1)}"
+            _replace_member_endpoint(temp_id, target_id)
 
-    if alias_prefix_map:
+    if alias_prefix_map or alias_node_map:
         for member in lines0201_ganjian:
-            member["node1_id"] = _remap_token(str(member["node1_id"]), alias_prefix_map)
-            member["node2_id"] = _remap_token(str(member["node2_id"]), alias_prefix_map)
+            member["node1_id"] = _remap_token(
+                str(member["node1_id"]), alias_prefix_map, alias_node_map
+            )
+            member["node2_id"] = _remap_token(
+                str(member["node2_id"]), alias_prefix_map, alias_node_map
+            )
 
         for node in lines0201_jiedian:
             for key in ("X", "Y", "Z"):
-                node[key] = _remap_token(node.get(key), alias_prefix_map)
+                node[key] = _remap_token(node.get(key), alias_prefix_map, alias_node_map)
 
         lines0201_jiedian = [
             node for node in lines0201_jiedian
@@ -381,46 +475,46 @@ def correct_single_lines(lines01_ganjian, lines01_jiedian, lines0201_ganjian, li
 def connect_single_inner(prev_jiedian01, lines01_ganjian, lines01_jiedian, lines0201_ganjian, lines0201_jiedian):
     """
     单正面内部多图幅拼接函数
-    
+
     主要逻辑：
     1. 找到前一张图中一类节点的Z最大值节点作为基准
     2. 找到当前图中一类节点的Z最小值节点作为对齐点
     3. 计算缩放比例k和Z轴平移量b
     4. 对当前图的所有节点和杆件进行缩放和平移变换
     5. 更新节点ID映射关系
-    
+
     参数：
         prev_jiedian01: 前一张图的一类节点列表
         lines01_ganjian: 当前图的一类杆件列表
         lines01_jiedian: 当前图的一类节点列表
         lines0201_ganjian: 当前图的二类杆件列表
         lines0201_jiedian: 当前图的二类节点列表
-    
+
     返回：
         变换后的 (lines01_ganjian, lines01_jiedian, lines0201_ganjian, lines0201_jiedian)
     """
     # 找到前一张图中一类节点的Z最大值节点
     if not prev_jiedian01:
         return lines01_ganjian, lines01_jiedian, lines0201_ganjian, lines0201_jiedian
-    
+
     prev_interface = _pick_interface_layer(prev_jiedian01, "top")
     if prev_interface is None:
         return lines01_ganjian, lines01_jiedian, lines0201_ganjian, lines0201_jiedian
 
     prev_max_node = prev_interface["node"]
     prev_key = str(prev_max_node["node_id"])
-    
+
     # 找到当前图中一类节点的Z最小值节点
     if not lines01_jiedian:
         return lines01_ganjian, lines01_jiedian, lines0201_ganjian, lines0201_jiedian
-    
+
     now_interface = _pick_interface_layer(lines01_jiedian, "bottom")
     if now_interface is None:
         return lines01_ganjian, lines01_jiedian, lines0201_ganjian, lines0201_jiedian
 
     now_min_node = now_interface["node"]
     now_key = str(now_min_node["node_id"])
-    
+
     # Keep tier1 main-leg families (..01/..02) local to the current sheet.
     # They act as the current file's concrete output and should not be renamed
     # onto the previous sheet's reference IDs during inner stitching.
@@ -444,16 +538,16 @@ def connect_single_inner(prev_jiedian01, lines01_ganjian, lines01_jiedian, lines
     x_shift = prev_interface["center_x"] - now_interface["center_x"] * xy_scale
     y_shift = prev_interface["center_y"] - now_interface["center_y"] * xy_scale
     z_shift = prev_interface["z"] - now_interface["z"]
-    
+
     # Apply the same sheet transform to both the reference skeleton and the
     # exported nodes. String references are kept as node references.
     _apply_single_view_transform(lines01_jiedian, xy_scale, x_shift, y_shift, z_shift)
-    
+
     # 删除一类节点中与now_key相同的节点（避免重复）
     lines01_jiedian = [node for node in lines01_jiedian if node["node_id"] != now_key]
-    
+
     _apply_single_view_transform(lines0201_jiedian, xy_scale, x_shift, y_shift, z_shift)
-    
+
     # 处理二类节点的X和Y（这里是字符串ID，需要替换）
     for node in lines0201_jiedian:
         x_val = node.get("X")
@@ -474,7 +568,7 @@ def connect_single_inner(prev_jiedian01, lines01_ganjian, lines01_jiedian, lines
             and y_val[:-1] not in protected_prefixes
         ):
             node["Y"] = f"{prev_key[:-1]}{y_val[-1]}"
-    
+
     # 处理一类杆件的node1_id和node2_id
     for member in lines01_ganjian:
         # 处理node1_id：如果除最后一位外与now_key相同，则替换为prev_key
@@ -483,7 +577,7 @@ def connect_single_inner(prev_jiedian01, lines01_ganjian, lines01_jiedian, lines
         # 处理node2_id：同理
         if len(member["node2_id"]) >= 1 and len(now_key) >= 1 and member["node2_id"][:-1] == now_key[:-1]:
             member["node2_id"] = f"{prev_key[:-1]}{member['node2_id'][-1]}"
-    
+
     # 处理二类杆件的node1_id和node2_id
     for member in lines0201_ganjian:
         # 处理node1_id：如果除最后一位外与now_key相同，则替换为prev_key
@@ -502,7 +596,7 @@ def connect_single_inner(prev_jiedian01, lines01_ganjian, lines01_jiedian, lines
             and member["node2_id"][:-1] not in protected_prefixes
         ):
             member["node2_id"] = f"{prev_key[:-1]}{member['node2_id'][-1]}"
-    
+
     return lines01_ganjian, lines01_jiedian, lines0201_ganjian, lines0201_jiedian
 
 
@@ -522,20 +616,20 @@ def correct_format_jiedian(res_jiedian):
 def single_view(filelist, filepath):
     """
     单正面坐标转换主函数
-    
+
     功能：
     1. 对每张图幅分别调用一类和二类杆件转换函数
     2. 进行一二类间修正
     3. 进行图幅间拼接
     4. 进行节点格式修正
-    
+
     参数：
         filelist: 文件编号列表，例如 [1, 2, 3]
         filepath: 文件所在目录路径
-    
+
     返回：
         (res_ganjian, res_jiedian): 杆件列表和节点列表
-    
+
     流程：
         - 第一张图：直接将结果添加到res中
         - 后续图幅：先进行拼接变换，再添加到res中
@@ -549,7 +643,7 @@ def single_view(filelist, filepath):
     for file_num in filelist:
         # 支持两位数格式：先尝试两位数（07.txt），再尝试一位数（7.txt）
         file_path = None
-        
+
         # 确保 file_num 是整数类型
         if isinstance(file_num, int):
             # 尝试两种格式：07.txt, 7.txt
@@ -563,7 +657,7 @@ def single_view(filelist, filepath):
             test_path = f'{filepath}/{file_num}.txt'
             if os.path.exists(test_path):
                 file_path = test_path
-        
+
         # 文件读取
         if file_path is None:
             if isinstance(file_num, int):
@@ -571,7 +665,7 @@ def single_view(filelist, filepath):
             else:
                 print(f"警告：文件 {file_num}.txt 不存在，已跳过\n")
             continue
-            
+
         try:
             line_coord = rw.read_coords(file_path)
         except Exception as e:
@@ -587,8 +681,9 @@ def single_view(filelist, filepath):
         lines0201_ganjian, lines0201_jiedian = t21.single_view0201(
             line_coord,
             front_only=False,
+            keep_view_face=True,
         )
-        
+
         # 进行一二类间修正
         lines01_ganjian, lines01_jiedian, lines0201_ganjian, lines0201_jiedian = correct_single_lines(
             lines01_ganjian, lines01_jiedian, lines0201_ganjian, lines0201_jiedian
@@ -600,7 +695,7 @@ def single_view(filelist, filepath):
             res_ganjian.extend(lines0201_ganjian)
 
             res_jiedian.extend(lines0201_jiedian)
-        
+
         # 单正面其他图纸：先进行拼接变换，再添加到结果中
         else:
             lines01_ganjian, lines01_jiedian, lines0201_ganjian, lines0201_jiedian = connect_single_inner(
@@ -613,8 +708,10 @@ def single_view(filelist, filepath):
 
         # 只保留当前图，下一张图只和上一张图对接，避免跨图号回连
         prev_jiedian01 = list(lines01_jiedian)
-    
+
     # 节点格式修正
     res_jiedian = correct_format_jiedian(res_jiedian)
-    
+    for node in res_jiedian:
+        node.pop("_view_face", None)
+
     return res_ganjian, res_jiedian
