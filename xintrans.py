@@ -17,6 +17,68 @@ def count_txt_files(folder_path):
     return sum(1 for name in entries if name.lower().endswith(".txt"))
 
 
+def list_stretcher_drawings(folder_path):
+    """Return ``(drawing_id, path)`` pairs for the actual drawing files.
+
+    Drawing IDs come from numeric file stems (for example ``01.txt`` -> 1).
+    They are sorted numerically, so missing IDs do not cause nonexistent files to
+    be opened.  Ambiguous duplicate IDs such as ``01.txt`` and ``1.txt`` are
+    rejected instead of being processed twice.
+    """
+    try:
+        entries = os.listdir(folder_path)
+    except FileNotFoundError:
+        return []
+
+    drawings = []
+    paths_by_id = {}
+    for name in entries:
+        if not name.lower().endswith(".txt"):
+            continue
+
+        stem = os.path.splitext(name)[0]
+        if not stem.isdigit():
+            raise ValueError(f"担架图纸文件名必须是数字编号: {name}")
+
+        drawing_id = int(stem)
+        if drawing_id <= 0:
+            raise ValueError(f"担架图纸编号必须大于 0: {name}")
+        if drawing_id in paths_by_id:
+            raise ValueError(
+                f"担架图纸编号重复: {paths_by_id[drawing_id]} 和 {name}"
+            )
+
+        full_path = os.path.join(folder_path, name)
+        paths_by_id[drawing_id] = name
+        drawings.append((drawing_id, full_path))
+
+    return sorted(drawings, key=lambda item: item[0])
+
+
+def align_connection_groups(pj, drawing_id, connection_index):
+    """Expose the current ordered connection group at its drawing-ID slot.
+
+    Most of the legacy conversion code addresses a connection group with
+    ``drawing_id - 1``.  For sparse file IDs, ``connection_index`` identifies
+    the corresponding group in the compact tower connection list.  A copy is
+    returned so other groups and callers' data are never mutated.
+    """
+    if connection_index is None or connection_index == drawing_id - 1:
+        return pj
+    if connection_index < 0 or connection_index >= len(pj):
+        raise IndexError(
+            f"图纸 {drawing_id:02d} 缺少对应的塔身拼接点: "
+            f"处理序号 {connection_index + 1}, 拼接点组数 {len(pj)}"
+        )
+
+    aligned = list(pj)
+    target_index = drawing_id - 1
+    if target_index >= len(aligned):
+        aligned.extend([None] * (target_index + 1 - len(aligned)))
+    aligned[target_index] = pj[connection_index]
+    return aligned
+
+
 def dist_points(p1, p2):
     """计算点之间距离"""
     x1, y1 = p1
@@ -270,7 +332,7 @@ def calc_jiandian_xyz(coordinates_data, drawing_id, pj, pj_view_index, rod_a_id,
         base_half, apex_half = a2, a1
     bili = shiji / base_half  # 计算实际值/像素值的比例
     # 生成尖点
-    if (pj[drawing_id - 1][pj_view_index][1][0] > 0):  # if里面生成右边担架的尖点
+    if (pj[drawing_id - 1][pj_view_index][1][0] >= 0):  # if里面生成右边担架的尖点
         newx = pj[drawing_id - 1][pj_view_index][1][0] + h * bili
         newy = -apex_half * bili
         newz = pj[drawing_id - 1][pj_view_index][1][2]
@@ -428,7 +490,7 @@ def get_real_x_of_jiaodian(coordinates_data, drawing_id, filtered, newx, pj, rod
     max_2d_x = coordinates_data[rod_id][1][0]
 
     # 得到301 杆件在三维中的两端的 X 坐标
-    if (pj[drawing_id - 1][judge_pj_index][1][0] > 0):
+    if (pj[drawing_id - 1][judge_pj_index][1][0] >= 0):
         min_3d_x = pj[drawing_id - 1][value_pj_index][1][0]  # 这个是301杆件与塔身相交的端点的三维X坐标
         max_3d_x = newx  # 这个是301杆件尖点的三维X坐标
     else:
@@ -550,21 +612,8 @@ def find_missing_members(ganjian, coordinates_data, main_rod_ids):
     return missing_members, existing_member_ids
 
 
-def detect_longest_main_rods(coordinates_data, top_k=2):
-    """按杆件长度识别最长的一类杆件。"""
-    rods = []
-    for rod_id, points in (coordinates_data or {}).items():
-        if len(points) != 2:
-            continue
-        rods.append((rod_id, dist_points(points[0], points[1])))
-    rods.sort(key=lambda item: item[1], reverse=True)
-    result = [rod_id for rod_id, _length in rods[:top_k]]
-    return sorted(result, key=lambda x: int(x) if str(x).isdigit() else str(x))
-
-
 def detect_main_rods_by_type(coordinates_data, drawing_type):
-    if drawing_type == "ShangZi":
-        return detect_longest_main_rods(coordinates_data)
+    """统一使用通用规则识别一类杆件；保留 drawing_type 参数以兼容现有调用。"""
     return detect_main_rods_enhanced(coordinates_data)
 
 
@@ -620,6 +669,57 @@ def is_diagonal_rod_above_horizontal_rod(coordinates_data, rod_a_id, rod_b_id):
     return diagonal_y < horizontal_y
 
 
+def calc_yangjiao_01_apex_z(
+        coordinates_front_data,
+        connection_group,
+        rod_a_id,
+        rod_b_id,
+):
+    """根据正视图倾角计算羊角形 01 号担架尖点的真实 Z。
+
+    connection_group 按通用流程约定为 [上连接点, 下连接点]。先用两个
+    连接端在正视图中的像素 Y 与对应三维 Z 标定比例，再把两根主杆
+    对侧端点的平均 Y 外推为尖点 Z。
+    """
+    if not connection_group or len(connection_group) < 2:
+        raise ValueError("羊角形 01 号担架缺少上下连接点，无法计算尖点 Z")
+
+    try:
+        upper_xyz = connection_group[0][1]
+        lower_xyz = connection_group[1][1]
+        upper_z = float(upper_xyz[2])
+        lower_z = float(lower_xyz[2])
+    except (IndexError, TypeError, ValueError) as exc:
+        raise ValueError("羊角形 01 号担架上下连接点坐标无效") from exc
+
+    connection_side, upper_rod_id, lower_rod_id = get_main_rod_connection_geometry(
+        coordinates_front_data,
+        rod_a_id,
+        rod_b_id,
+    )
+
+    def endpoint_on_side(rod_id, side):
+        points = coordinates_front_data.get(rod_id)
+        if not points or len(points) != 2:
+            raise ValueError(f"羊角形 01 号正视图一类杆件 {rod_id} 端点无效")
+        selector = min if side == "left" else max
+        return selector(points, key=lambda point: point[0])
+
+    apex_side = "right" if connection_side == "left" else "left"
+    upper_connection_2d = endpoint_on_side(upper_rod_id, connection_side)
+    lower_connection_2d = endpoint_on_side(lower_rod_id, connection_side)
+    upper_apex_2d = endpoint_on_side(upper_rod_id, apex_side)
+    lower_apex_2d = endpoint_on_side(lower_rod_id, apex_side)
+
+    connection_y_span = lower_connection_2d[1] - upper_connection_2d[1]
+    if math.isclose(connection_y_span, 0.0, abs_tol=1e-9):
+        raise ValueError("羊角形 01 号正视图上下连接端高度相同，无法标定尖点 Z")
+
+    apex_y = (upper_apex_2d[1] + lower_apex_2d[1]) / 2.0
+    z_per_pixel = (lower_z - upper_z) / connection_y_span
+    return upper_z + (apex_y - upper_connection_2d[1]) * z_per_pixel
+
+
 def is_first_stretcher_apex_on_left(file_path, drawing_type):
     """判断 01 号担架的尖点是否位于两根一类杆件左端。从而区分J1和J3J4"""
     first_file_path = os.path.join(os.path.dirname(file_path), "01.txt")
@@ -638,16 +738,24 @@ jiedian = []
 ganjian = []
 
 
-def trans(file_path, drawing_id, data1, drawing_type, id_offset=False):
+def trans(
+        file_path,
+        drawing_id,
+        data1,
+        drawing_type,
+        id_offset=False,
+        connection_index=None,
+):
     """
     参数:
         file_path: 包含三视图坐标数据的文件路径
-        drawing_id: 图纸序号
+        drawing_id: 从文件名取得的实际图纸编号，用于生成节点/杆件编号
+        connection_index: 当前图纸在排序后文件列表中的位置（从 0 开始），
+            用于读取按处理顺序排列的塔身拼接点；省略时保持旧的连续编号行为
     """
     # 记录本次担架处理前全局列表的长度，用于只对本担架新增的节点/杆件做后处理
     jiedian_start = len(jiedian)
     ganjian_start = len(ganjian)
-
     with open(file_path, 'r', encoding='utf-8') as f:
         content = f.read()
     namespace = {}
@@ -686,13 +794,47 @@ def trans(file_path, drawing_id, data1, drawing_type, id_offset=False):
     elif drawing_type == "GuLou" and count_txt_files(os.path.dirname(file_path)) == 8:
         if is_first_stretcher_apex_on_left(file_path, drawing_type):
             pj = [pj[i] for i in (1, 0, 3, 2, 5, 4, 7, 6)]
+    elif drawing_type == "YangJiao":
+        # 羊角形共有 01、02、04、06 四张担架图：01/02 共用第一组，
+        # 04 使用第二组，06 使用第三组。四张图的连接端都位于左侧，
+        # 而每个物理组在 pj 中按右侧、左侧依次存放。
+        pj = [pj[i] for i in (0, 0, 2, 4)]
+
+    pj = align_connection_groups(pj, drawing_id, connection_index)
 
     # 担架编号偏移：担架和塔身合并的图纸（如 T7833/7837，塔身目录下存在 01.txt）担架从 3 号起，
     # 需 +2（1→3, 2→4），保证担架和塔身的节点编号生成不会重复。是否偏移由调用方 work() 传入。
     id_prefix = drawing_id + 2 if id_offset else drawing_id
     jiandian_id = (id_prefix * 100 + 1) * 100
 
-    # 7837 干字型图纸最终生成的节点编号，担架和塔身的编号有重复的，导致冲突
+    # 羊角形 01 号担架从塔身取得的 index 0 是下连接点；上连接点位于
+    # 塔身中心线，与下连接点组成 45 度等腰直角三角形。后续通用逻辑
+    # 约定 index 0/1 分别为上/下连接点，因此补点后需调整二者顺序。
+    if drawing_type == "YangJiao" and drawing_id == 1:
+        connection_group = pj[drawing_id - 1]
+        if not connection_group or len(connection_group) < 2:
+            raise ValueError("羊角形 01 号担架缺少塔身下连接点")
+
+        lower_connection = connection_group[0]
+        lower_xyz = lower_connection[1]
+        if not lower_xyz or len(lower_xyz) != 3:
+            raise ValueError("羊角形 01 号担架的塔身下连接点坐标无效")
+
+        lower_x, lower_y, lower_z = map(float, lower_xyz)
+        upper_node_id = str(jiandian_id + 10)
+        upper_xyz = [0.0, lower_y, lower_z - abs(lower_x)]
+        connection_group[1] = lower_connection
+        connection_group[0] = [upper_node_id, upper_xyz]
+        jiedian.append({
+            "node_id": upper_node_id,
+            "node_type": 11,
+            "symmetry_type": 2,
+            "X": upper_xyz[0],
+            "Y": upper_xyz[1],
+            "Z": upper_xyz[2],
+        })
+
+    # 7837 干字型图纸最终生成的担架和塔身的节点编号有重复的，导致冲突，此处代码仅为了避免编号冲突
     if drawing_type == "GanZi":
         jiandian_id = (id_prefix * 100 + 1) * 100 + 70
 
@@ -1179,6 +1321,13 @@ def trans(file_path, drawing_id, data1, drawing_type, id_offset=False):
         ############################################################################################################
 
         newx, newy, newz = calc_jiandian_xyz(coordinatesOverhead_data, drawing_id, pj, 0, rod_101_id, rod_102_id)
+        if drawing_type == "YangJiao" and drawing_id == 1:
+            newz = calc_yangjiao_01_apex_z(
+                coordinatesFront_data,
+                pj[drawing_id - 1],
+                rod_front_a,
+                rod_front_b,
+            )
         new_node = {
             "node_id": f"{jiandian_id + 20}",
             "node_type": 11,  # 根据实际情况设置节点类型
@@ -1444,6 +1593,7 @@ def trans(file_path, drawing_id, data1, drawing_type, id_offset=False):
                 "Z": f"1{jiandian_id + 20}"
             })
 
+        base_node_count = new_node_cnt
         new_node_cnt = 0  # 只统计“真正新建的节点”
         for i, item in enumerate(real_104):
             if item.get("endpoint_3d_id", -1) != -1:
@@ -1461,6 +1611,24 @@ def trans(file_path, drawing_id, data1, drawing_type, id_offset=False):
                 "point_2d": item["point_2d"]
             }
             node_104_ids.append(node_info)
+
+            # 羊角形 01 的两根底视图主杆交点数不一致时，补齐额外
+            # 对称节点对应的基础节点，避免产生悬空的节点引用。
+            if (
+                    drawing_type == "YangJiao"
+                    and drawing_id == 1
+                    and new_node_cnt > base_node_count
+            ):
+                base_node_id = f"{id_prefix}391{new_node_cnt}0"
+                duichenzuo = int(pj[drawing_id - 1][1][0])
+                jiedian.append({
+                    "node_id": base_node_id,
+                    "node_type": 12,
+                    "symmetry_type": 2,
+                    "X": item["x_3d"],
+                    "Y": f"1{duichenzuo}",
+                    "Z": f"1{jiandian_id + 20}"
+                })
         # ----------------生成杆件---------------------------------------------------------------------------------------#
 
         member_to_nodes = generate_ganjian(coordinatesBottom_data, node_103_ids, node_104_ids, yuzhi)
@@ -1621,8 +1789,8 @@ def trans(file_path, drawing_id, data1, drawing_type, id_offset=False):
             if j.get("symmetry_type") == 2:
                 j["symmetry_type"] = 4
 
-    # ===== GanZi 型担架对称性生成 =====
-    if drawing_type == "GanZi":
+    # ===== GanZi ，羊角形型担架对称性生成 =====
+    if drawing_type == "GanZi" or drawing_type == "YangJiao":
         for g in ganjian:
             if g.get("symmetry_type") == 2:
                 g["symmetry_type"] = 4
@@ -1634,17 +1802,20 @@ def trans(file_path, drawing_id, data1, drawing_type, id_offset=False):
 
 
 def work(file_path, data, drawing_type, tashen_dir=None):
-    txt_count = count_txt_files(file_path)
-
     # 担架和塔身合并的图纸（塔身目录下存在 01.txt，如 T7833/7837）担架编号需偏移 +2，
     # 避免担架与塔身的节点编号生成重复。
     id_offset = bool(tashen_dir) and os.path.exists(os.path.join(tashen_dir, "01.txt"))
 
-    for i in range(1, txt_count + 1):
-        # specific_file_path = f"{file_path}\\0{i}.txt"   # windows
-        specific_file_path = f"{file_path}/0{i}.txt"  # mac
-        trans(specific_file_path, i, data, drawing_type, id_offset)
-
-    # trans(f"{file_path}\\0{4}.txt", 4, data, drawing_type)
+    for connection_index, (drawing_id, drawing_path) in enumerate(
+            list_stretcher_drawings(file_path)
+    ):
+        trans(
+            drawing_path,
+            drawing_id,
+            data,
+            drawing_type,
+            id_offset,
+            connection_index,
+        )
 
     return jiedian, ganjian
