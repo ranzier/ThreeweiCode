@@ -16,9 +16,10 @@ import tran2dto3d
 # tashen_dir = r"D:\Sanwei\zuobiao\TaShen\781"
 # danjia_dir = r"D:\Sanwei\zuobiao\DanJia\7837"
 # tashen_dir = r"D:\Sanwei\zuobiao\TaShen\7837"
-danjia_dir = r"D:\Sanwei\zuobiao\DanJia\Y7850"
-tashen_dir = r"D:\Sanwei\zuobiao\TaShen\Y7850"
-
+# danjia_dir = r"D:\Sanwei\zuobiao\DanJia\Y7850"
+# tashen_dir = r"D:\Sanwei\zuobiao\TaShen\Y7850"
+danjia_dir = r"D:\Sanwei\zuobiao\DanJia\JC27302"
+tashen_dir = r"D:\Sanwei\zuobiao\TaShen\JC27302"
 
 project_path = r"D:\Sanwei\output_path"
 savepath_ui = r"D:\Sanwei\output_path\savepath_ui"
@@ -30,8 +31,8 @@ drawing_type：图纸类型
 1. GuLou(鼓楼型)：1E2-SDJ、J1、J3、J4、Z1
 2. ShangZi(上字型)：T7833、781
 3. GanZi(干字型)：7837
-4. ZhiLiu(直流塔)
-5. YangJiao(羊角型)  
+4. ZhiLiu(直流塔)：JC27302
+5. YangJiao(羊角型)：Y7850
 """
 
 
@@ -42,8 +43,8 @@ tran2dto3d.tran2dto3d( danjia_dir=danjia_dir,
         # drawing_type ="GuLou")
         # drawing_type = "ShangZi")
         # drawing_type = "GanZi")
-        drawing_type = "YangJiao")
-        # drawing_type = "ZhiLiu")
+        # drawing_type = "YangJiao")
+        drawing_type = "ZhiLiu")
 
 
 

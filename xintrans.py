@@ -3,6 +3,13 @@ import os
 from collections import defaultdict
 from get_first_ganjian_id import detect_main_rods_enhanced
 from stretcher_tower_connection import get_main_rod_connection_geometry
+from zhiliu_near_front_reconstruction import (
+    build_zhiliu_near_front_class1,
+    build_zhiliu_near_front_second_class,
+    build_zhiliu_near_projected_class1_frames,
+    build_zhiliu_outer_front_class1,
+    build_zhiliu_outer_front_second_class,
+)
 
 
 def count_txt_files(folder_path):
@@ -78,13 +85,11 @@ def align_connection_groups(pj, drawing_id, connection_index):
     aligned[target_index] = pj[connection_index]
     return aligned
 
-
 def dist_points(p1, p2):
     """计算点之间距离"""
     x1, y1 = p1
     x2, y2 = p2
     return math.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2)
-
 
 def angle_between_lines(line1_pt1, line1_pt2, line2_pt1, line2_pt2):
     """
@@ -118,7 +123,6 @@ def angle_between_lines(line1_pt1, line1_pt2, line2_pt1, line2_pt2):
 
     # 返回锐角
     return min(angle_deg, 180 - angle_deg)
-
 
 def dist_point_to_line(point, line_point1, line_point2):
     """
@@ -154,7 +158,6 @@ def dist_point_to_line(point, line_point1, line_point2):
 
     return distance
 
-
 def line_intersection(line1, line2):
     """
     计算两条直线的交点，返回交点坐标（x,y）
@@ -183,7 +186,6 @@ def line_intersection(line1, line2):
 
     return (x, y)
 
-
 def dist_z(p1, p2):
     """
     计算三维点之间的欧氏距离
@@ -191,7 +193,6 @@ def dist_z(p1, p2):
     x1, y1, z1 = p1
     x2, y2, z2 = p2
     return math.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2 + (z2 - z1) ** 2)
-
 
 def transform_data(input_data):
     """
@@ -208,7 +209,6 @@ def transform_data(input_data):
         groups.append(group)
 
     return groups
-
 
 def cluster_points(points, threshold):
     """
@@ -250,9 +250,7 @@ def cluster_points(points, threshold):
     # 返回聚类中心点
     return [cluster["centroid"] for cluster in clusters]
 
-
-def mark_endpoint_for_real_points(real_points, coordinates_data, rod_id, left_endpoint_3d_id, right_endpoint_3d_id,
-                                  threshold):
+def mark_endpoint_for_real_points(real_points,coordinates_data,rod_id,left_endpoint_3d_id,right_endpoint_3d_id,threshold):
     """
     判断交点是否为杆件端点之一，若是则用端点的三维节点编号标记
     """
@@ -274,7 +272,6 @@ def mark_endpoint_for_real_points(real_points, coordinates_data, rod_id, left_en
             item["endpoint_3d_id"] = -1
 
     return real_points
-
 
 def find_ganjian_by_nodes(node_list, coordinates_data, threshold):
     """
@@ -299,8 +296,7 @@ def find_ganjian_by_nodes(node_list, coordinates_data, threshold):
 
     return node_to_members
 
-
-def calc_jiandian_xyz(coordinates_data, drawing_id, pj, pj_view_index, rod_a_id, rod_b_id):
+def calc_jiandian_xyz(coordinates_data, drawing_id, pj,pj_view_index, rod_a_id, rod_b_id):
     """
     pj_view_index：0代表担架的上端点，1代表担架的下端点
     rod_a_id, rod_b_id：当前视图中两根一类杆件的实际编号
@@ -341,7 +337,6 @@ def calc_jiandian_xyz(coordinates_data, drawing_id, pj, pj_view_index, rod_a_id,
         newy = -apex_half * bili
         newz = pj[drawing_id - 1][pj_view_index][1][2]
     return newx, newy, newz
-
 
 def get_jiaodian_on_ganjian(coordinates_data, drawing_id, pj, rod_101_id, rod_103_id, yuzhi):
     """
@@ -393,18 +388,17 @@ def get_jiaodian_on_ganjian(coordinates_data, drawing_id, pj, rod_101_id, rod_10
         intersections_103.sort(key=lambda point: point[0], reverse=True)
     node_103 = cluster_points(intersections_103, threshold=yuzhi)
 
-    return node_101, node_103
-
+    return node_101,node_103
 
 def get_jiaodian_on_ganjian_by_missing_members(
-        coordinates_data,
-        missing_members,
-        existing_member_ids,
-        drawing_id,
-        rod_101_id,
-        rod_103_id,
-        pj,
-        yuzhi,
+    coordinates_data,
+    missing_members,
+    existing_member_ids,
+    drawing_id,
+    rod_101_id,
+    rod_103_id,
+    pj,
+    yuzhi,
 ):
     """
     找三类杆件与一类杆件、二类杆件上的交点坐标
@@ -443,6 +437,7 @@ def get_jiaodian_on_ganjian_by_missing_members(
                 if is_point_on_segment(point, second_points[0], second_points[1], yuzhi):
                     intersections_existing[str(second_id)].append(point)
 
+
     node_existing = {}
     # 对每个二类杆件的交点排序+聚类
     for second_id, points in intersections_existing.items():
@@ -479,7 +474,7 @@ def get_jiaodian_on_ganjian_by_missing_members(
     return node_existing
 
 
-def get_real_x_of_jiaodian(coordinates_data, drawing_id, filtered, newx, pj, rod_id, judge_pj_index, value_pj_index):
+def get_real_x_of_jiaodian(coordinates_data, drawing_id, filtered, newx, pj, rod_id, judge_pj_index,value_pj_index):
     """
     计算一类杆件上交点的真实x坐标
     输出：[{"point_2d": (10,20), "x_3d": 123.456}, {...}, ...] 表示每个交点的二维坐标和对应的真实x坐标
@@ -512,15 +507,41 @@ def get_real_x_of_jiaodian(coordinates_data, drawing_id, filtered, newx, pj, rod
     return real
 
 
+def get_real_x_between_xyz_endpoints(
+    coordinates_data, filtered, rod_id, endpoint_xyz
+):
+    """按投影主杆两端的真实 XYZ，为杆上二维交点插值真实 X。"""
+    point1, point2 = coordinates_data[rod_id]
+    vx = point2[0] - point1[0]
+    vy = point2[1] - point1[1]
+    length_squared = vx * vx + vy * vy
+    if math.isclose(length_squared, 0.0, abs_tol=1e-9):
+        raise ValueError(f"投影主杆 {rod_id} 是零长度杆件")
+
+    start_x = float(endpoint_xyz[0][0])
+    end_x = float(endpoint_xyz[1][0])
+    real = []
+    for point in filtered:
+        ratio = (
+            (point[0] - point1[0]) * vx
+            + (point[1] - point1[1]) * vy
+        ) / length_squared
+        ratio = max(0.0, min(1.0, ratio))
+        real.append({
+            "point_2d": point,
+            "x_3d": start_x + ratio * (end_x - start_x),
+        })
+    return real
+
 def get_real_x_of_missing_nodes(
-        coordinates_data,
-        drawing_id,
-        node_existing,
-        newx,
-        pj,
-        rod_id,
-        judge_pj_index,
-        value_pj_index,
+    coordinates_data,
+    drawing_id,
+    node_existing,
+    newx,
+    pj,
+    rod_id,
+    judge_pj_index,
+    value_pj_index,
 ):
     """
     计算三类节点的真实x坐标
@@ -564,13 +585,12 @@ def get_real_x_of_missing_nodes(
     # 否则按单杆件的点列表计算
     return calc_real_points(node_existing)
 
-
-def generate_ganjian(coordinates_data, node_101_nodes, node_103_nodes, yuzhi):
+def generate_ganjian(coordinates_data, node_101_nodes, node_103_nodes,yuzhi):
     """
     根据节点从二维坐标信息中找到杆件编号
     """
-    ganjian_nodes_table_101 = find_ganjian_by_nodes(node_101_nodes, coordinates_data, yuzhi)
-    ganjian_nodes_table_103 = find_ganjian_by_nodes(node_103_nodes, coordinates_data, yuzhi)
+    ganjian_nodes_table_101 = find_ganjian_by_nodes(node_101_nodes, coordinates_data,yuzhi)
+    ganjian_nodes_table_103 = find_ganjian_by_nodes(node_103_nodes, coordinates_data,yuzhi)
     all_node_member_map = {}
     all_node_member_map.update(ganjian_nodes_table_101)
     all_node_member_map.update(ganjian_nodes_table_103)
@@ -610,6 +630,143 @@ def find_missing_members(ganjian, coordinates_data, main_rod_ids):
                 missing_members[m_id_str] = points
 
     return missing_members, existing_member_ids
+
+
+def generate_third_class_nodes_and_members(
+    coordinates_data,
+    drawing_id,
+    newx,
+    pj,
+    view_member_to_nodes,
+    rod_a_id,
+    rod_b_id,
+    judge_pj_index,
+    value_pj_index,
+    main_rod_endpoints,
+    id_prefix,
+    node_id_groups,
+    symmetry_type,
+    yuzhi,
+    extra_main_rod_ids=None,
+    seed_nodes_2d=None,
+    real_x_endpoint_xyz=None,
+):
+    """为单个视图生成尚未覆盖的三类节点和三类杆件。
+
+    保持原底视图三类处理算法不变；视图间不同的一类杆件、拼接点映射和
+    节点编号段由调用方传入。
+    """
+    # 仅使用当前视图刚生成的二类杆件。全局 ganjian 会累积其他视图和
+    # 其他担架的数据，直接参与比对会让相同杆件编号互相干扰。
+    view_members = [
+        {
+            "member_id": str(member_id),
+            "node1_id": node_list[0],
+            "node2_id": node_list[1],
+        }
+        for member_id, node_list in view_member_to_nodes.items()
+        if len(node_list) == 2
+    ]
+    missing_members, existing_member_ids = find_missing_members(
+        view_members,
+        coordinates_data,
+        [rod_a_id, rod_b_id, *(extra_main_rod_ids or [])],
+    )
+
+    node_existing = get_jiaodian_on_ganjian_by_missing_members(
+        coordinates_data,
+        missing_members,
+        existing_member_ids,
+        drawing_id,
+        rod_a_id,
+        rod_b_id,
+        pj,
+        yuzhi,
+    )
+
+    if real_x_endpoint_xyz is not None:
+        real_node_existing = {
+            member_id: get_real_x_between_xyz_endpoints(
+                coordinates_data, points, rod_a_id, real_x_endpoint_xyz
+            )
+            for member_id, points in node_existing.items()
+        }
+    else:
+        real_node_existing = get_real_x_of_missing_nodes(
+            coordinates_data,
+            drawing_id,
+            node_existing,
+            newx,
+            pj,
+            rod_a_id,
+            judge_pj_index,
+            value_pj_index,
+        )
+
+    member_endpoints = {}
+    for member in view_members:
+        member_id = str(member.get("member_id"))
+        if member_id not in member_endpoints:
+            member_endpoints[member_id] = (
+                member.get("node1_id"),
+                member.get("node2_id"),
+            )
+    member_endpoints.update({
+        str(member_id): endpoints
+        for member_id, endpoints in main_rod_endpoints.items()
+    })
+
+    first_group, overflow_group = node_id_groups
+    new_node_cnt = 0
+    real_node_existing_2d_nodes = []
+    for member_id, points in (real_node_existing or {}).items():
+        endpoints = member_endpoints.get(str(member_id))
+        if not endpoints:
+            continue
+        node1_id, node2_id = endpoints
+        for item in points:
+            new_node_cnt += 1
+            if new_node_cnt > 9:
+                node_seq = new_node_cnt - 9
+                node_id = f"{id_prefix}{overflow_group}{node_seq}0"
+            else:
+                node_id = f"{id_prefix}{first_group}{new_node_cnt}0"
+            jiedian.append({
+                "node_id": node_id,
+                "node_type": 12,
+                "symmetry_type": symmetry_type,
+                "X": item["x_3d"],
+                "Y": f"1{node1_id}",
+                "Z": f"1{node2_id}",
+            })
+            real_node_existing_2d_nodes.append({
+                "node_id": node_id,
+                "point_2d": item.get("point_2d"),
+            })
+
+    # 04/06 底视图的末端斜杆会同时连接“本轮新生成的三类节点”和
+    # “前面已经生成的二类节点”。可选种子让两类节点共同参与杆件组装；
+    # 旧图纸不传该参数，行为保持不变。
+    nodes_for_member_matching = list(real_node_existing_2d_nodes)
+    nodes_for_member_matching.extend(seed_nodes_2d or [])
+    node_to_members = find_ganjian_by_nodes(
+        nodes_for_member_matching, coordinates_data, yuzhi
+    )
+    member_to_nodes = defaultdict(list)
+    for node_id, member_list in node_to_members.items():
+        for member_id in member_list:
+            member_to_nodes[member_id].append(node_id)
+
+    missing_member_ids = {str(member_id) for member_id in missing_members}
+    for member_id, node_list in member_to_nodes.items():
+        unique_node_list = list(dict.fromkeys(node_list))
+        if str(member_id) in missing_member_ids and len(unique_node_list) == 2:
+            ganjian.append({
+                "member_id": str(member_id),
+                "node1_id": unique_node_list[0],
+                "node2_id": unique_node_list[1],
+                "symmetry_type": symmetry_type,
+            })
 
 
 def detect_main_rods_by_type(coordinates_data, drawing_type):
@@ -670,10 +827,10 @@ def is_diagonal_rod_above_horizontal_rod(coordinates_data, rod_a_id, rod_b_id):
 
 
 def calc_yangjiao_01_apex_z(
-        coordinates_front_data,
-        connection_group,
-        rod_a_id,
-        rod_b_id,
+    coordinates_front_data,
+    connection_group,
+    rod_a_id,
+    rod_b_id,
 ):
     """根据正视图倾角计算羊角形 01 号担架尖点的真实 Z。
 
@@ -734,17 +891,20 @@ def is_first_stretcher_apex_on_left(file_path, drawing_type):
     return dist_points(first_left_a, first_left_b) <= 1
 
 
+
+
+
 jiedian = []
 ganjian = []
 
-
 def trans(
-        file_path,
-        drawing_id,
-        data1,
-        drawing_type,
-        id_offset=False,
-        connection_index=None,
+    file_path,
+    drawing_id,
+    data1,
+    drawing_type,
+    id_offset=False,
+    connection_index=None,
+    zhiliu_pj_overrides=None,
 ):
     """
     参数:
@@ -752,6 +912,8 @@ def trans(
         drawing_id: 从文件名取得的实际图纸编号，用于生成节点/杆件编号
         connection_index: 当前图纸在排序后文件列表中的位置（从 0 开始），
             用于读取按处理顺序排列的塔身拼接点；省略时保持旧的连续编号行为
+        zhiliu_pj_overrides: 直流塔复合担架生成的原始 pj 槽位覆盖值；
+            04 写入槽位 3 供 03 使用，06 写入槽位 2 供 05 使用
     """
     # 记录本次担架处理前全局列表的长度，用于只对本担架新增的节点/杆件做后处理
     jiedian_start = len(jiedian)
@@ -764,8 +926,8 @@ def trans(
     coordinatesBottom_data = namespace.get('coordinatesBottom_data', {})
     coordinatesOverhead_data = namespace.get('coordinatesOverhead_data', {})
 
-    yuzhi = 150  # 阈值
-    data = transform_data(data1)  # 将担架和塔身连接点每四个分为一组
+    yuzhi = 150   #阈值
+    data = transform_data(data1) # 将担架和塔身连接点每四个分为一组
 
     # 将16个端点按照x轴的正负进行分组，【【【担架1的上端点】，【担架1的下端点】】，【【担架2的上端点】，【担架2的下端点】】，【【担架3的上端点】，【担架3的下端点】】，【】，【】...】
     pj = []
@@ -780,6 +942,18 @@ def trans(
                 negative_group.append(point)
         pj.append(positive_group)
         pj.append(negative_group)
+
+
+    # 04/06 完成后会把各自外端连接点写回原始 pj 槽位，使随后执行的
+    # 03/05 把这些点当作内端连接点；其他图纸类型不进入此分支。
+    if drawing_type == "ZhiLiu" and zhiliu_pj_overrides:
+        pj = list(pj)
+        for pj_index, connection_group in zhiliu_pj_overrides.items():
+            if pj_index < 0 or pj_index >= len(pj):
+                raise IndexError(
+                    f"直流塔复合担架连接点槽位不存在: pj[{pj_index}]"
+                )
+            pj[pj_index] = connection_group
 
     # ===== 担架索引修正 =====
     if drawing_type == "ShangZi":
@@ -799,8 +973,15 @@ def trans(
         # 04 使用第二组，06 使用第三组。四张图的连接端都位于左侧，
         # 而每个物理组在 pj 中按右侧、左侧依次存放。
         pj = [pj[i] for i in (0, 0, 2, 4)]
+    elif drawing_type == "ZhiLiu":
+        # 直流塔按 01、02、04、03、06、05 执行。
+        # 03/05 不直接连接塔身，分别复用 04/06 所在侧的连接点组。
+        # 此处数组仍按实际图号 01..06 排列，所以 03/04 共用 pj[3]，
+        # 05/06 共用 pj[2]；外层担架执行前对应槽位会被上方覆盖。
+        pj = [pj[i] for i in (1, 0, 3, 3, 2, 2)]
 
     pj = align_connection_groups(pj, drawing_id, connection_index)
+
 
     # 担架编号偏移：担架和塔身合并的图纸（如 T7833/7837，塔身目录下存在 01.txt）担架从 3 号起，
     # 需 +2（1→3, 2→4），保证担架和塔身的节点编号生成不会重复。是否偏移由调用方 work() 传入。
@@ -834,6 +1015,7 @@ def trans(
             "Z": upper_xyz[2],
         })
 
+
     # 7837 干字型图纸最终生成的担架和塔身的节点编号有重复的，导致冲突，此处代码仅为了避免编号冲突
     if drawing_type == "GanZi":
         jiandian_id = (id_prefix * 100 + 1) * 100 + 70
@@ -849,6 +1031,8 @@ def trans(
         rod_front_a,
         rod_front_b,
     )
+    zhiliu_front_class1 = None
+    zhiliu_projected_frames = None
 
     # 正视图斜杆在水平杆上方时走 if 分支，在水平杆下方时走 else 分支。
     if diagonal_rod_is_above:
@@ -863,34 +1047,109 @@ def trans(
         rod_103_id, rod_104_id = rod_overhead_a, rod_overhead_b
         main_rod_ids = [rod_101_id, rod_102_id, rod_103_id, rod_104_id, rod_front_a, rod_front_b]
 
+
         ############################################################################################################
         # 1. 计算尖点的三维信息
         ############################################################################################################
 
-        newx, newy, newz = calc_jiandian_xyz(coordinatesBottom_data, drawing_id, pj, 1, rod_101_id, rod_102_id)
+        newx, newy, newz = calc_jiandian_xyz(coordinatesBottom_data, drawing_id, pj,1, rod_101_id, rod_102_id)
         new_node = {
             "node_id": f"{jiandian_id + 20}",
             "node_type": 11,  # 根据实际情况设置节点类型
             "symmetry_type": 2,  # 根据实际情况设置对称类型
-            "X": round(newx, 3),
-            "Y": round(newy, 3),
-            "Z": round(newz, 3),
+            "X": round(newx,3),
+            "Y": round(newy,3),
+            "Z": round(newz,3),
         }
         jiedian.append(new_node)
+        # 04/06 是直接靠塔的内层担架：保留底视图算出的水平主杆外端，
+        # 再由专用模块根据正视图建立两根主杆、一根副杆及其真实端点。
+        if drawing_type == "ZhiLiu" and drawing_id in (4, 6):
+            zhiliu_front_class1 = build_zhiliu_near_front_class1(
+                coordinatesFront_data,
+                pj[drawing_id - 1],
+                jiandian_id,
+                (newx, newy, newz),
+                yuzhi,
+            )
+            zhiliu_projected_frames = (
+                build_zhiliu_near_projected_class1_frames(
+                    zhiliu_front_class1
+                )
+            )
+            jiedian.extend(zhiliu_front_class1["new_nodes"])
+            main_rod_ids.append(
+                zhiliu_front_class1["roles"]["secondary_rod"]
+            )
+        # 03/05 是复合担架的外层：内端使用 04/06 回传的连接点，
+        # 上、下外端仍分别由顶视图、底视图的原有尖点算法提供。
+        elif drawing_type == "ZhiLiu" and drawing_id in (3, 5):
+            upper_remote_xyz = calc_jiandian_xyz(
+                coordinatesOverhead_data,
+                drawing_id,
+                pj,
+                0,
+                rod_103_id,
+                rod_104_id,
+            )
+            zhiliu_front_class1 = build_zhiliu_outer_front_class1(
+                coordinatesFront_data,
+                pj[drawing_id - 1],
+                jiandian_id,
+                (newx, newy, newz),
+                upper_remote_xyz,
+                "right" if drawing_id == 3 else "left",
+            )
+            zhiliu_projected_frames = (
+                build_zhiliu_near_projected_class1_frames(
+                    zhiliu_front_class1
+                )
+            )
+            jiedian.extend(zhiliu_front_class1["new_nodes"])
+
 
         ############################################################################################################
         # 2. 正视图
         ############################################################################################################
 
-        # 得到两个一类杆件上的交点
-        jiaodian_101, jiaodian_103 = get_jiaodian_on_ganjian(coordinatesFront_data, drawing_id, pj, rod_front_a,
-                                                             rod_front_b, yuzhi)
+        zhiliu_front_second_class = None
+        # 只要专用一类骨架存在，正视图的二类结构也交给直流塔模块；
+        # 普通图纸继续进入下面完全不变的双主杆通用流程。
+        if zhiliu_front_class1 is not None:
+            if drawing_id in (3, 5):
+                zhiliu_front_second_class = (
+                    build_zhiliu_outer_front_second_class(
+                        coordinatesFront_data,
+                        zhiliu_front_class1,
+                        id_prefix,
+                        yuzhi,
+                    )
+                )
+            else:
+                zhiliu_front_second_class = build_zhiliu_near_front_second_class(
+                    coordinatesFront_data,
+                    zhiliu_front_class1,
+                    id_prefix,
+                    yuzhi,
+                )
+            jiedian.extend(zhiliu_front_second_class["new_nodes"])
+            ganjian.extend(zhiliu_front_second_class["new_members"])
+            # 04/06 的正视图由三根一类杆形成两片框架，新模块统一处理
+            # 两片框架，并负责复用公共节点和去除公共杆件。
+            jiaodian_101, jiaodian_103 = [], []
+        else:
+            # 得到两个一类杆件上的交点
+            jiaodian_101,jiaodian_103 = get_jiaodian_on_ganjian(coordinatesFront_data,drawing_id, pj, rod_front_a,rod_front_b, yuzhi)
 
         # 得到这些交点的真实x的值
         real_101 = get_real_x_of_jiaodian(coordinatesFront_data, drawing_id, jiaodian_101, newx, pj, rod_front_a, 1, 1)
         real_103 = get_real_x_of_jiaodian(coordinatesFront_data, drawing_id, jiaodian_103, newx, pj, rod_front_b, 0, 0)
 
-        if (pj[drawing_id - 1][1][1][0] > 0):  # 第 drawing_id 号担架下连接点的 x 坐标
+        if zhiliu_front_class1 is not None:
+            left_3d_id, right_3d_id = zhiliu_front_class1["endpoint_ids"][
+                rod_front_a
+            ]
+        elif (pj[drawing_id - 1][1][1][0] > 0): # 第 drawing_id 号担架下连接点的 x 坐标
             left_3d_id = pj[drawing_id - 1][1][0]  # 301 与塔身相交端点的节点编号
             right_3d_id = f"{jiandian_id + 20}"  # 尖点
         else:
@@ -898,17 +1157,19 @@ def trans(
             right_3d_id = pj[drawing_id - 1][1][0]  # 301 与塔身相交端点
 
         # 标记交点中的端点
-        real_101 = mark_endpoint_for_real_points(real_101, coordinatesFront_data, rod_front_a, left_3d_id, right_3d_id,
-                                                 yuzhi)
+        real_101 = mark_endpoint_for_real_points(real_101,coordinatesFront_data,rod_front_a,left_3d_id,right_3d_id,yuzhi)
 
-        if (pj[drawing_id - 1][1][1][0] > 0):
+        if zhiliu_front_class1 is not None:
+            left_3d_id, right_3d_id = zhiliu_front_class1["endpoint_ids"][
+                rod_front_b
+            ]
+        elif (pj[drawing_id - 1][1][1][0] > 0):
             left_3d_id = pj[drawing_id - 1][0][0]  # 303 与塔身相交端点
             right_3d_id = f"{jiandian_id + 20}"  # 尖点
         else:
             left_3d_id = f"{jiandian_id + 20}"
             right_3d_id = pj[drawing_id - 1][0][0]  # 301 与塔身相交端点
-        real_103 = mark_endpoint_for_real_points(real_103, coordinatesFront_data, rod_front_b, left_3d_id, right_3d_id,
-                                                 yuzhi)
+        real_103 = mark_endpoint_for_real_points(real_103, coordinatesFront_data, rod_front_b, left_3d_id, right_3d_id,yuzhi)
 
         # ----------------生成节点---------------------------------------------------------------------------------------#
         # 为交点创建节点
@@ -972,44 +1233,105 @@ def trans(
 
         # # ---------------生成杆件-----------------------------------------------------------------------------------#
 
-        member_to_nodes = generate_ganjian(coordinatesFront_data, node_101_nodes, node_103_nodes, yuzhi)
+        if zhiliu_front_second_class is not None:
+            member_to_nodes = zhiliu_front_second_class["member_to_nodes"]
+        else:
+            member_to_nodes = generate_ganjian(coordinatesFront_data, node_101_nodes, node_103_nodes,yuzhi)
 
-        for member_id, node_list in member_to_nodes.items():
-            if len(node_list) == 2:  # 只有两个端点的杆件才是合法的
-                ganjian.append({
-                    "member_id": str(member_id),
-                    "node1_id": node_list[0],
-                    "node2_id": node_list[1],
-                    "symmetry_type": 2
-                })
+            for member_id, node_list in member_to_nodes.items():
+                if len(node_list) == 2:  # 只有两个端点的杆件才是合法的
+                    ganjian.append({
+                        "member_id": str(member_id),
+                        "node1_id": node_list[0],
+                        "node2_id": node_list[1],
+                        "symmetry_type": 2
+                    })
+
+        generate_third_class_nodes_and_members(
+            coordinatesFront_data, drawing_id, newx, pj, member_to_nodes,
+            rod_front_a, rod_front_b, 1, 1,
+            (
+                zhiliu_front_class1["endpoint_ids"]
+                if zhiliu_front_class1 is not None
+                else {
+                    rod_front_a: (pj[drawing_id - 1][1][0], f"{jiandian_id + 20}"),
+                    rod_front_b: (pj[drawing_id - 1][0][0], f"{jiandian_id + 20}"),
+                }
+            ),
+            id_prefix, ("691", "791"), 2, yuzhi,
+            extra_main_rod_ids=(
+                [zhiliu_front_class1["roles"]["secondary_rod"]]
+                if (
+                    zhiliu_front_class1 is not None
+                    and "secondary_rod" in zhiliu_front_class1["roles"]
+                )
+                else None
+            ),
+            seed_nodes_2d=(
+                zhiliu_front_second_class.get("nodes_2d")
+                if (
+                    zhiliu_front_second_class is not None
+                    and drawing_id in (3, 5)
+                )
+                else None
+            ),
+            real_x_endpoint_xyz=(
+                zhiliu_front_class1["endpoint_xyz"][rod_front_a]
+                if (
+                    zhiliu_front_class1 is not None
+                    and drawing_id in (3, 5)
+                )
+                else None
+            ),
+        )
 
         ############################################################################################################
         # 3. 底视图
         ############################################################################################################
 
-        jiaodian_101, jiaodian_102 = get_jiaodian_on_ganjian(coordinatesBottom_data, drawing_id, pj, rod_101_id,
-                                                             rod_102_id, yuzhi)
+        jiaodian_101,jiaodian_102 = get_jiaodian_on_ganjian(coordinatesBottom_data,drawing_id, pj, rod_101_id,rod_102_id, yuzhi)
 
-        real_101 = get_real_x_of_jiaodian(coordinatesBottom_data, drawing_id, jiaodian_101, newx, pj, rod_101_id, 1, 1)
-        real_102 = get_real_x_of_jiaodian(coordinatesBottom_data, drawing_id, jiaodian_102, newx, pj, rod_102_id, 0, 0)
+        # 直流塔底视图仍复用原节点/杆件生成流程，仅把几何基准替换为
+        # 正视图水平主杆的真实端点及其 +2 对称端点。
+        if zhiliu_projected_frames is not None:
+            bottom_frame = zhiliu_projected_frames["bottom"]
+            real_101 = get_real_x_between_xyz_endpoints(
+                coordinatesBottom_data, jiaodian_101, rod_101_id,
+                bottom_frame["endpoint_xyz"],
+            )
+            real_102 = get_real_x_between_xyz_endpoints(
+                coordinatesBottom_data, jiaodian_102, rod_102_id,
+                bottom_frame["endpoint_xyz"],
+            )
+            left_3d_id, right_3d_id = bottom_frame[
+                "primary_endpoint_ids"
+            ]
+        else:
+            real_101 = get_real_x_of_jiaodian(coordinatesBottom_data, drawing_id, jiaodian_101, newx, pj, rod_101_id,1,1)
+            real_102 = get_real_x_of_jiaodian(coordinatesBottom_data, drawing_id, jiaodian_102, newx, pj, rod_102_id, 0,0)
 
-        if (pj[drawing_id - 1][1][1][0] > 0):
+        if zhiliu_projected_frames is not None:
+            pass
+        elif (pj[drawing_id - 1][1][1][0] > 0):
             left_3d_id = pj[drawing_id - 1][1][0]  # 301 与塔身相交端点
             right_3d_id = f"{jiandian_id + 20}"  # 尖点
         else:
             left_3d_id = f"{jiandian_id + 20}"
             right_3d_id = pj[drawing_id - 1][1][0]  # 301 与塔身相交端点
-        real_101 = mark_endpoint_for_real_points(real_101, coordinatesBottom_data, rod_101_id, left_3d_id, right_3d_id,
-                                                 yuzhi)
+        real_101 = mark_endpoint_for_real_points(real_101,coordinatesBottom_data,rod_101_id,left_3d_id,right_3d_id,yuzhi)
 
-        if (pj[drawing_id - 1][1][1][0] > 0):
+
+        if zhiliu_projected_frames is not None:
+            left_3d_id, right_3d_id = bottom_frame[
+                "symmetric_endpoint_ids"
+            ]
+        elif (pj[drawing_id - 1][1][1][0] > 0):
             left_3d_id = str(int(pj[drawing_id - 1][1][0]) + 2)
             right_3d_id = f"{jiandian_id + 22}"
         else:
             left_3d_id = f"{jiandian_id + 22}"
             right_3d_id = str(int(pj[drawing_id - 1][1][0]) + 2)
-        real_102 = mark_endpoint_for_real_points(real_102, coordinatesBottom_data, rod_102_id, left_3d_id, right_3d_id,
-                                                 yuzhi)
+        real_102 = mark_endpoint_for_real_points(real_102, coordinatesBottom_data, rod_102_id, left_3d_id, right_3d_id,yuzhi)
 
         # ----------------生成节点---------------------------------------------------------------------------------------#
         node_101_ids = []
@@ -1033,14 +1355,20 @@ def trans(
                 "point_2d": item["point_2d"]
             }
             node_101_ids.append(node_info)
-            duichenzuo = int(pj[drawing_id - 1][1][0]) + 2
+            if zhiliu_projected_frames is not None:
+                reference_start, reference_end = bottom_frame[
+                    "symmetric_endpoint_ids"
+                ]
+            else:
+                reference_start = str(int(pj[drawing_id - 1][1][0]) + 2)
+                reference_end = str(jiandian_id + 22)
             jiedian.append({
                 "node_id": node_id,
                 "node_type": 12,
                 "symmetry_type": 2,
                 "X": item["x_3d"],
-                "Y": f"1{duichenzuo}",
-                "Z": f"1{jiandian_id + 22}"
+                "Y": f"1{reference_start}",
+                "Z": f"1{reference_end}"
             })
 
         new_node_cnt = 0  # 只统计“真正新建的节点”
@@ -1063,7 +1391,7 @@ def trans(
 
         # ----------------生成杆件---------------------------------------------------------------------------------------#
 
-        member_to_nodes = generate_ganjian(coordinatesBottom_data, node_101_ids, node_102_ids, yuzhi)
+        member_to_nodes = generate_ganjian(coordinatesBottom_data, node_101_ids, node_102_ids,yuzhi)
 
         for member_id, node_list in member_to_nodes.items():
             if len(node_list) == 2:  # 只有两个端点的杆件才是合法的
@@ -1074,139 +1402,79 @@ def trans(
                     "symmetry_type": 0
                 })
 
-        # -----------------------------找到三类节点--------------------------------------------------------------------------#
-
-        # 找出底视图中尚未被二类处理覆盖的剩余杆件（三类杆件）及其二维坐标
-        missing_members, existing_member_ids = find_missing_members(ganjian, coordinatesBottom_data, main_rod_ids)
-
-        # 计算三类杆件端点落在已有杆件（一类+二类）上的交点二维坐标
-        node_existing = get_jiaodian_on_ganjian_by_missing_members(
-            coordinatesBottom_data,
-            missing_members,
-            existing_member_ids,
-            drawing_id,
-            rod_101_id,
-            rod_102_id,
-            pj,
-            yuzhi,
+        generate_third_class_nodes_and_members(
+            coordinatesBottom_data, drawing_id, newx, pj, member_to_nodes,
+            rod_101_id, rod_102_id, 1, 1,
+            (
+                {
+                    rod_101_id: bottom_frame["primary_endpoint_ids"],
+                    rod_102_id: bottom_frame["symmetric_endpoint_ids"],
+                }
+                if zhiliu_projected_frames is not None
+                else {
+                    rod_101_id: (pj[drawing_id - 1][1][0], f"{jiandian_id + 20}"),
+                    rod_102_id: (str(int(pj[drawing_id - 1][1][0]) + 2), f"{jiandian_id + 22}"),
+                }
+            ),
+            id_prefix, ("491", "591"), 0, yuzhi,
+            seed_nodes_2d=(
+                node_101_ids + node_102_ids
+                if zhiliu_projected_frames is not None
+                else None
+            ),
+            real_x_endpoint_xyz=(
+                bottom_frame["endpoint_xyz"]
+                if zhiliu_projected_frames is not None
+                else None
+            ),
         )
-
-        # 将交点的二维坐标按比例映射为真实三维X坐标
-        real_node_existing = get_real_x_of_missing_nodes(
-            coordinatesBottom_data,
-            drawing_id,
-            node_existing,
-            newx,
-            pj,
-            rod_101_id,
-            1,
-            1,
-        )
-
-        # -----------------------------生成三类节点--------------------------------------------------------------------------#
-
-        # 构建杆件编号->两端节点编号的映射表，用于确定三类节点的Y/Z引用值
-        member_endpoints = {}
-        for member in ganjian:
-            member_id = str(member.get("member_id"))
-            if member_id not in member_endpoints:
-                member_endpoints[member_id] = (member.get("node1_id"), member.get("node2_id"))
-        # 一类杆件的端点需要单独指定（因为前面删除过再重建）
-        member_endpoints[str(rod_102_id)] = (
-            str(int(pj[drawing_id - 1][1][0]) + 2),
-            f"{jiandian_id + 22}",
-        )
-        member_endpoints[str(rod_101_id)] = (
-            str(int(pj[drawing_id - 1][1][0])),
-            f"{jiandian_id + 20}",
-        )
-
-        new_node_cnt = 0
-        real_node_existing_2d_nodes = []
-
-        for member_id, points in (real_node_existing or {}).items():
-            # 获取该交点所在杆件的两端节点编号，作为三类节点的Y/Z引用
-            endpoints = member_endpoints.get(str(member_id))
-            if not endpoints:
-                continue
-            node1_id, node2_id = endpoints
-            for item in points:
-                new_node_cnt += 1
-                # 编号规则：前9个用 {drawing_id}491X0，超过9个用 {drawing_id}591X0
-                if new_node_cnt > 9:
-                    node_seq = new_node_cnt - 9
-                    node_id = f"{id_prefix}591{node_seq}0"
-                else:
-                    node_id = f"{id_prefix}491{new_node_cnt}0"
-                jiedian.append({
-                    "node_id": node_id,
-                    "node_type": 12,
-                    "symmetry_type": 0,
-                    "X": item["x_3d"],
-                    "Y": f"1{node1_id}",
-                    "Z": f"1{node2_id}",
-                })
-                # 同时记录二维坐标，供后续生成三类杆件时匹配使用
-                real_node_existing_2d_nodes.append({
-                    "node_id": node_id,
-                    "point_2d": item.get("point_2d"),
-                })
-
-        # -----------------------------生成三类杆件--------------------------------------------------------------------------#
-
-        # 通过三类节点的二维坐标反查其属于哪些杆件
-        node_to_members = find_ganjian_by_nodes(
-            real_node_existing_2d_nodes,
-            coordinatesBottom_data,
-            yuzhi,
-        )
-        # 反转映射：杆件编号 -> 该杆件上的节点列表
-        member_to_nodes = defaultdict(list)
-        for node_id, member_list in node_to_members.items():
-            for member_id in member_list:
-                member_to_nodes[member_id].append(node_id)
-
-        # 只有恰好两个端点的杆件才是合法的三类杆件
-        for member_id, node_list in member_to_nodes.items():
-            if len(node_list) == 2:
-                ganjian.append({
-                    "member_id": str(member_id),
-                    "node1_id": node_list[0],
-                    "node2_id": node_list[1],
-                    "symmetry_type": 0,
-                })
-
         ############################################################################################################
         # 4. 顶视图
         ############################################################################################################
 
-        jiaodian_103, jiaodian_104 = get_jiaodian_on_ganjian(coordinatesOverhead_data, drawing_id, pj, rod_103_id,
-                                                             rod_104_id, yuzhi)
+        jiaodian_103,jiaodian_104 = get_jiaodian_on_ganjian(coordinatesOverhead_data,drawing_id, pj, rod_103_id,rod_104_id, yuzhi)
 
-        real_103 = get_real_x_of_jiaodian(coordinatesOverhead_data, drawing_id, jiaodian_103, newx, pj, rod_103_id, 1,
-                                          0)
-        real_104 = get_real_x_of_jiaodian(coordinatesOverhead_data, drawing_id, jiaodian_104, newx, pj, rod_104_id, 1,
-                                          0)
+        # 直流塔顶视图与底视图处理方式相同，但几何基准取正视图斜主杆。
+        if zhiliu_projected_frames is not None:
+            overhead_frame = zhiliu_projected_frames["overhead"]
+            real_103 = get_real_x_between_xyz_endpoints(
+                coordinatesOverhead_data, jiaodian_103, rod_103_id,
+                overhead_frame["endpoint_xyz"],
+            )
+            real_104 = get_real_x_between_xyz_endpoints(
+                coordinatesOverhead_data, jiaodian_104, rod_104_id,
+                overhead_frame["endpoint_xyz"],
+            )
+            left_3d_id, right_3d_id = overhead_frame[
+                "primary_endpoint_ids"
+            ]
+        else:
+            real_103 = get_real_x_of_jiaodian(coordinatesOverhead_data, drawing_id, jiaodian_103, newx, pj, rod_103_id,1,0)
+            real_104 = get_real_x_of_jiaodian(coordinatesOverhead_data, drawing_id, jiaodian_104, newx, pj, rod_104_id, 1,0)
 
-        if (pj[drawing_id - 1][1][1][0] > 0):
+        if zhiliu_projected_frames is not None:
+            pass
+        elif (pj[drawing_id - 1][1][1][0] > 0):
             left_3d_id = pj[drawing_id - 1][0][0]  # 301 与塔身相交端点
             right_3d_id = f"{jiandian_id + 20}"  # 尖点
         else:
             left_3d_id = f"{jiandian_id + 20}"
             right_3d_id = pj[drawing_id - 1][0][0]  # 301 与塔身相交端点
 
-        real_103 = mark_endpoint_for_real_points(real_103, coordinatesOverhead_data, rod_103_id, left_3d_id,
-                                                 right_3d_id, yuzhi)
+        real_103 = mark_endpoint_for_real_points(real_103, coordinatesOverhead_data, rod_103_id, left_3d_id, right_3d_id,yuzhi)
 
-        if (pj[drawing_id - 1][1][1][0] > 0):
+        if zhiliu_projected_frames is not None:
+            left_3d_id, right_3d_id = overhead_frame[
+                "symmetric_endpoint_ids"
+            ]
+        elif (pj[drawing_id - 1][1][1][0] > 0):
             left_3d_id = str(int(pj[drawing_id - 1][0][0]) + 2)
             right_3d_id = f"{jiandian_id + 22}"  # 尖点
         else:
             left_3d_id = f"{jiandian_id + 22}"
             right_3d_id = str(int(pj[drawing_id - 1][0][0]) + 2)
 
-        real_104 = mark_endpoint_for_real_points(real_104, coordinatesOverhead_data, rod_104_id, left_3d_id,
-                                                 right_3d_id, yuzhi)
+        real_104 = mark_endpoint_for_real_points(real_104, coordinatesOverhead_data, rod_104_id, left_3d_id, right_3d_id,yuzhi)
 
         # ----------------生成节点---------------------------------------------------------------------------------------#
         node_103_ids = []
@@ -1229,13 +1497,20 @@ def trans(
                 "point_2d": item["point_2d"]
             }
             node_103_ids.append(node_info)
+            if zhiliu_projected_frames is not None:
+                reference_start, reference_end = overhead_frame[
+                    "primary_endpoint_ids"
+                ]
+            else:
+                reference_start = str(pj[drawing_id - 1][0][0])
+                reference_end = str(jiandian_id + 20)
             jiedian.append({
                 "node_id": node_id,
                 "node_type": 12,
                 "symmetry_type": 2,
                 "X": item["x_3d"],
-                "Y": f"1{pj[drawing_id - 1][0][0]}",
-                "Z": f"1{jiandian_id + 20}"
+                "Y": f"1{reference_start}",
+                "Z": f"1{reference_end}"
             })
 
         new_node_cnt = 0  # 只统计“真正新建的节点”
@@ -1257,7 +1532,7 @@ def trans(
             node_104_ids.append(node_info)
 
         # ----------------生成杆件---------------------------------------------------------------------------------------#
-        member_to_nodes = generate_ganjian(coordinatesOverhead_data, node_103_ids, node_104_ids, yuzhi)
+        member_to_nodes = generate_ganjian(coordinatesOverhead_data, node_103_ids, node_104_ids,yuzhi)
 
         for member_id, node_list in member_to_nodes.items():
             if len(node_list) == 2:  # 只有两个端点的杆件才是合法的
@@ -1268,6 +1543,32 @@ def trans(
                     "symmetry_type": 0
                 })
 
+        generate_third_class_nodes_and_members(
+            coordinatesOverhead_data, drawing_id, newx, pj, member_to_nodes,
+            rod_103_id, rod_104_id, 1, 0,
+            (
+                {
+                    rod_103_id: overhead_frame["primary_endpoint_ids"],
+                    rod_104_id: overhead_frame["symmetric_endpoint_ids"],
+                }
+                if zhiliu_projected_frames is not None
+                else {
+                    rod_103_id: (pj[drawing_id - 1][0][0], f"{jiandian_id + 20}"),
+                    rod_104_id: (str(int(pj[drawing_id - 1][0][0]) + 2), f"{jiandian_id + 22}"),
+                }
+            ),
+            id_prefix, ("891", "991"), 0, yuzhi,
+            seed_nodes_2d=(
+                node_103_ids + node_104_ids
+                if zhiliu_projected_frames is not None
+                else None
+            ),
+            real_x_endpoint_xyz=(
+                overhead_frame["endpoint_xyz"]
+                if zhiliu_projected_frames is not None
+                else None
+            ),
+        )
         ############################################################################################################
         # 5. 添加一类杆件
         ############################################################################################################
@@ -1281,27 +1582,65 @@ def trans(
             str(rod_front_a),
             str(rod_front_b),
         }
+        # 专用流程可能已在二类/三类搜索中匹配到一类杆；先统一移除，
+        # 再按已经确定的真实端点重建，防止错误端点或重复杆件残留。
+        if zhiliu_front_class1 is not None:
+            secondary_rod = zhiliu_front_class1["roles"].get(
+                "secondary_rod"
+            )
+            if secondary_rod is not None:
+                remove_ids.add(str(secondary_rod))
 
         ganjian[:] = [
             g for g in ganjian
             if g.get("member_id") not in remove_ids
         ]
 
-        new_ganjian = {
-            "member_id": f"{rod_front_a}",
-            "node1_id": pj[drawing_id - 1][1][0],
-            "node2_id": f"{jiandian_id + 20}",
-            "symmetry_type": 2
-        }
-        ganjian.append(new_ganjian)
+        if zhiliu_front_class1 is not None:
+            for rod_id in zhiliu_front_class1["roles"]["all_rods"]:
+                node1_id, node2_id = zhiliu_front_class1["endpoint_ids"][
+                    rod_id
+                ]
+                ganjian.append({
+                    "member_id": str(rod_id),
+                    "node1_id": node1_id,
+                    "node2_id": node2_id,
+                    "symmetry_type": 2,
+                })
 
-        new_ganjian = {
-            "member_id": f"{rod_front_b}",
-            "node1_id": pj[drawing_id - 1][0][0],
-            "node2_id": f"{jiandian_id + 20}",
-            "symmetry_type": 2
-        }
-        ganjian.append(new_ganjian)
+            # 底视图投影水平主杆，顶视图投影倾斜主杆。两组中的
+            # 第二根杆连接对应的 +2 对称节点。
+            for rod_id, endpoint_key, frame_name in (
+                (rod_101_id, "primary_endpoint_ids", "bottom"),
+                (rod_102_id, "symmetric_endpoint_ids", "bottom"),
+                (rod_103_id, "primary_endpoint_ids", "overhead"),
+                (rod_104_id, "symmetric_endpoint_ids", "overhead"),
+            ):
+                node1_id, node2_id = zhiliu_projected_frames[frame_name][
+                    endpoint_key
+                ]
+                ganjian.append({
+                    "member_id": str(rod_id),
+                    "node1_id": node1_id,
+                    "node2_id": node2_id,
+                    "symmetry_type": 0,
+                })
+        else:
+            new_ganjian = {
+                "member_id": f"{rod_front_a}",
+                "node1_id": pj[drawing_id - 1][1][0],
+                "node2_id": f"{jiandian_id + 20}",
+                "symmetry_type": 2
+            }
+            ganjian.append(new_ganjian)
+
+            new_ganjian = {
+                "member_id": f"{rod_front_b}",
+                "node1_id": pj[drawing_id - 1][0][0],
+                "node2_id": f"{jiandian_id + 20}",
+                "symmetry_type": 2
+            }
+            ganjian.append(new_ganjian)
 
 
     else:
@@ -1315,6 +1654,7 @@ def trans(
         rod_101_id, rod_102_id = rod_overhead_a, rod_overhead_b
         rod_103_id, rod_104_id = rod_bottom_a, rod_bottom_b
         main_rod_ids = [rod_101_id, rod_102_id, rod_103_id, rod_104_id, rod_front_a, rod_front_b]
+
 
         ############################################################################################################
         # 1. 计算尖点的三维信息
@@ -1332,9 +1672,9 @@ def trans(
             "node_id": f"{jiandian_id + 20}",
             "node_type": 11,  # 根据实际情况设置节点类型
             "symmetry_type": 2,  # 根据实际情况设置对称类型
-            "X": round(newx, 3),
-            "Y": round(newy, 3),
-            "Z": round(newz, 3),
+            "X": round(newx,3),
+            "Y": round(newy,3),
+            "Z": round(newz,3),
         }
         jiedian.append(new_node)
 
@@ -1342,8 +1682,8 @@ def trans(
         # 2. 正视图
         ############################################################################################################
 
-        jiaodian_101, jiaodian_103 = get_jiaodian_on_ganjian(coordinatesFront_data, drawing_id, pj, rod_front_a,
-                                                             rod_front_b, yuzhi)
+
+        jiaodian_101,jiaodian_103 = get_jiaodian_on_ganjian(coordinatesFront_data,drawing_id, pj, rod_front_a,rod_front_b, yuzhi)
 
         real_101 = get_real_x_of_jiaodian(coordinatesFront_data, drawing_id, jiaodian_101, newx, pj, rod_front_a, 1, 0)
         real_103 = get_real_x_of_jiaodian(coordinatesFront_data, drawing_id, jiaodian_103, newx, pj, rod_front_b, 0, 1)
@@ -1355,8 +1695,7 @@ def trans(
             left_3d_id = f"{jiandian_id + 20}"
             right_3d_id = pj[drawing_id - 1][0][0]  # 301 与塔身相交端点
 
-        real_101 = mark_endpoint_for_real_points(real_101, coordinatesFront_data, rod_front_a, left_3d_id, right_3d_id,
-                                                 yuzhi)
+        real_101 = mark_endpoint_for_real_points(real_101, coordinatesFront_data, rod_front_a, left_3d_id, right_3d_id,yuzhi)
 
         if (pj[drawing_id - 1][1][1][0] > 0):
             left_3d_id = pj[drawing_id - 1][1][0]  # 301 与塔身相交端点
@@ -1365,11 +1704,10 @@ def trans(
             left_3d_id = f"{jiandian_id + 20}"
             right_3d_id = pj[drawing_id - 1][1][0]  # 301 与塔身相交端点
 
-        real_103 = mark_endpoint_for_real_points(real_103, coordinatesFront_data, rod_front_b, left_3d_id, right_3d_id,
-                                                 yuzhi)
+        real_103 = mark_endpoint_for_real_points(real_103, coordinatesFront_data, rod_front_b, left_3d_id, right_3d_id,yuzhi)
 
         # ---------------生成节点-----------------------------------------------------------------------------------#
-        # 为交点创建节点
+       # 为交点创建节点
         node_101_nodes = []
         node_103_nodes = []
 
@@ -1429,7 +1767,7 @@ def trans(
 
         # ---------------生成杆件-----------------------------------------------------------------------------------#
 
-        member_to_nodes = generate_ganjian(coordinatesFront_data, node_101_nodes, node_103_nodes, yuzhi)
+        member_to_nodes = generate_ganjian(coordinatesFront_data, node_101_nodes, node_103_nodes,yuzhi)
 
         for member_id, node_list in member_to_nodes.items():
             if len(node_list) == 2:  # 只有两个端点的杆件才是合法的
@@ -1440,17 +1778,25 @@ def trans(
                     "symmetry_type": 2
                 })
 
+        generate_third_class_nodes_and_members(
+            coordinatesFront_data, drawing_id, newx, pj, member_to_nodes,
+            rod_front_a, rod_front_b, 1, 0,
+            {
+                rod_front_a: (pj[drawing_id - 1][0][0], f"{jiandian_id + 20}"),
+                rod_front_b: (pj[drawing_id - 1][1][0], f"{jiandian_id + 20}"),
+            },
+            id_prefix, ("691", "791"), 2, yuzhi,
+        )
+
         ############################################################################################################
         # 3. 顶视图
         ############################################################################################################
 
-        jiaodian_101, jiaodian_102 = get_jiaodian_on_ganjian(coordinatesOverhead_data, drawing_id, pj, rod_101_id,
-                                                             rod_102_id, yuzhi)
+        jiaodian_101,jiaodian_102 = get_jiaodian_on_ganjian(coordinatesOverhead_data,drawing_id, pj, rod_101_id,rod_102_id, yuzhi)
 
-        real_101 = get_real_x_of_jiaodian(coordinatesOverhead_data, drawing_id, jiaodian_101, newx, pj, rod_101_id, 1,
-                                          1)
-        real_102 = get_real_x_of_jiaodian(coordinatesOverhead_data, drawing_id, jiaodian_102, newx, pj, rod_102_id, 1,
-                                          0)
+        real_101 = get_real_x_of_jiaodian(coordinatesOverhead_data, drawing_id, jiaodian_101, newx, pj, rod_101_id,1,1)
+        real_102 = get_real_x_of_jiaodian(coordinatesOverhead_data, drawing_id, jiaodian_102, newx, pj, rod_102_id, 1,0)
+
 
         if (pj[drawing_id - 1][1][1][0] > 0):
             left_3d_id = pj[drawing_id - 1][0][0]  # 301 与塔身相交端点
@@ -1459,8 +1805,7 @@ def trans(
             left_3d_id = f"{jiandian_id + 20}"
             right_3d_id = pj[drawing_id - 1][0][0]  # 301 与塔身相交端点
 
-        real_101 = mark_endpoint_for_real_points(real_101, coordinatesOverhead_data, rod_101_id, left_3d_id,
-                                                 right_3d_id, yuzhi)
+        real_101 = mark_endpoint_for_real_points(real_101, coordinatesOverhead_data, rod_101_id, left_3d_id, right_3d_id,yuzhi)
 
         if (pj[drawing_id - 1][1][1][0] > 0):
             left_3d_id = str(int(pj[drawing_id - 1][0][0]) + 2)
@@ -1469,8 +1814,7 @@ def trans(
             left_3d_id = f"{jiandian_id + 22}"
             right_3d_id = str(int(pj[drawing_id - 1][0][0]) + 2)
 
-        real_102 = mark_endpoint_for_real_points(real_102, coordinatesOverhead_data, rod_102_id, left_3d_id,
-                                                 right_3d_id, yuzhi)
+        real_102 = mark_endpoint_for_real_points(real_102, coordinatesOverhead_data, rod_102_id, left_3d_id, right_3d_id,yuzhi)
 
         # ----------------生成节点---------------------------------------------------------------------------------------#
         node_101_ids = []
@@ -1523,7 +1867,7 @@ def trans(
 
         # ----------------生成杆件---------------------------------------------------------------------------------------#
 
-        member_to_nodes = generate_ganjian(coordinatesOverhead_data, node_101_ids, node_102_ids, yuzhi)
+        member_to_nodes = generate_ganjian(coordinatesOverhead_data, node_101_ids, node_102_ids,yuzhi)
 
         for member_id, node_list in member_to_nodes.items():
             if len(node_list) == 2:  # 只有两个端点的杆件才是合法的
@@ -1534,15 +1878,24 @@ def trans(
                     "symmetry_type": 0
                 })
 
+        generate_third_class_nodes_and_members(
+            coordinatesOverhead_data, drawing_id, newx, pj, member_to_nodes,
+            rod_101_id, rod_102_id, 1, 1,
+            {
+                rod_101_id: (pj[drawing_id - 1][0][0], f"{jiandian_id + 20}"),
+                rod_102_id: (str(int(pj[drawing_id - 1][0][0]) + 2), f"{jiandian_id + 22}"),
+            },
+            id_prefix, ("891", "991"), 0, yuzhi,
+        )
+
         ############################################################################################################
         # 4. 底视图
         ############################################################################################################
 
-        jiaodian_103, jiaodian_104 = get_jiaodian_on_ganjian(coordinatesBottom_data, drawing_id, pj, rod_103_id,
-                                                             rod_104_id, yuzhi)
+        jiaodian_103,jiaodian_104 = get_jiaodian_on_ganjian(coordinatesBottom_data,drawing_id, pj, rod_103_id,rod_104_id, yuzhi)
 
-        real_103 = get_real_x_of_jiaodian(coordinatesBottom_data, drawing_id, jiaodian_103, newx, pj, rod_103_id, 1, 0)
-        real_104 = get_real_x_of_jiaodian(coordinatesBottom_data, drawing_id, jiaodian_104, newx, pj, rod_104_id, 1, 0)
+        real_103 = get_real_x_of_jiaodian(coordinatesBottom_data, drawing_id, jiaodian_103, newx, pj, rod_103_id,1,0)
+        real_104 = get_real_x_of_jiaodian(coordinatesBottom_data, drawing_id, jiaodian_104, newx, pj, rod_104_id, 1,0)
 
         if (pj[drawing_id - 1][1][1][0] > 0):
             left_3d_id = pj[drawing_id - 1][1][0]  # 301 与塔身相交端点
@@ -1550,8 +1903,7 @@ def trans(
         else:
             left_3d_id = f"{jiandian_id + 20}"
             right_3d_id = pj[drawing_id - 1][1][0]  # 301 与塔身相交端点
-        real_103 = mark_endpoint_for_real_points(real_103, coordinatesBottom_data, rod_103_id, left_3d_id, right_3d_id,
-                                                 yuzhi)
+        real_103 = mark_endpoint_for_real_points(real_103,coordinatesBottom_data,rod_103_id,left_3d_id,right_3d_id,yuzhi)
 
         if (pj[drawing_id - 1][1][1][0] > 0):
             left_3d_id = str(int(pj[drawing_id - 1][1][0]) + 2)
@@ -1559,8 +1911,8 @@ def trans(
         else:
             left_3d_id = f"{jiandian_id + 22}"
             right_3d_id = str(int(pj[drawing_id - 1][1][0]) + 2)
-        real_104 = mark_endpoint_for_real_points(real_104, coordinatesBottom_data, rod_104_id, left_3d_id, right_3d_id,
-                                                 yuzhi)
+        real_104 = mark_endpoint_for_real_points(real_104, coordinatesBottom_data, rod_104_id, left_3d_id, right_3d_id,yuzhi)
+
 
         # ----------------生成节点---------------------------------------------------------------------------------------#
         node_103_ids = []
@@ -1615,9 +1967,9 @@ def trans(
             # 羊角形 01 的两根底视图主杆交点数不一致时，补齐额外
             # 对称节点对应的基础节点，避免产生悬空的节点引用。
             if (
-                    drawing_type == "YangJiao"
-                    and drawing_id == 1
-                    and new_node_cnt > base_node_count
+                drawing_type == "YangJiao"
+                and drawing_id == 1
+                and new_node_cnt > base_node_count
             ):
                 base_node_id = f"{id_prefix}391{new_node_cnt}0"
                 duichenzuo = int(pj[drawing_id - 1][1][0])
@@ -1631,7 +1983,7 @@ def trans(
                 })
         # ----------------生成杆件---------------------------------------------------------------------------------------#
 
-        member_to_nodes = generate_ganjian(coordinatesBottom_data, node_103_ids, node_104_ids, yuzhi)
+        member_to_nodes = generate_ganjian(coordinatesBottom_data, node_103_ids, node_104_ids,yuzhi)
 
         for member_id, node_list in member_to_nodes.items():
             if len(node_list) == 2:  # 只有两个端点的杆件才是合法的
@@ -1641,97 +1993,16 @@ def trans(
                     "node2_id": node_list[1],
                     "symmetry_type": 0
                 })
-        #
-        #     # -----------------------------找到三类节点--------------------------------------------------------------------------#
-        #
-        # missing_members, existing_member_ids = find_missing_members(ganjian, coordinatesBottom_data, main_rod_ids)
-        #
-        # node_existing = get_jiaodian_on_ganjian_by_missing_members(
-        #     coordinatesBottom_data,
-        #     missing_members,
-        #     existing_member_ids,
-        #     drawing_id,
-        #     rod_103_id,
-        #     rod_104_id,
-        #     pj,
-        #     yuzhi,
-        # )
-        #
-        # real_node_existing = get_real_x_of_missing_nodes(
-        #     coordinatesBottom_data,
-        #     drawing_id,
-        #     node_existing,
-        #     newx,
-        #     pj,
-        #     rod_103_id,
-        #     1,
-        #     0,
-        # )
-        #
-        # # -----------------------------生成三类节点--------------------------------------------------------------------------#
-        #
-        # member_endpoints = {}
-        # for member in ganjian:
-        #     member_id = str(member.get("member_id"))
-        #     if member_id not in member_endpoints:
-        #         member_endpoints[member_id] = (member.get("node1_id"), member.get("node2_id"))
-        # member_endpoints[str(rod_104_id)] = (
-        #     str(int(pj[drawing_id - 1][1][0]) + 2),
-        #     f"{jiandian_id + 22}",
-        # )
-        # member_endpoints[str(rod_103_id)] = (
-        #     str(int(pj[drawing_id - 1][1][0])),
-        #     f"{jiandian_id + 20}",
-        # )
-        #
-        # new_node_cnt = 0
-        # real_node_existing_2d_nodes = []
-        #
-        # for member_id, points in (real_node_existing or {}).items():
-        #     endpoints = member_endpoints.get(str(member_id))
-        #     if not endpoints:
-        #         continue
-        #     node1_id, node2_id = endpoints
-        #     for item in points:
-        #         new_node_cnt += 1
-        #         if new_node_cnt > 9:
-        #             node_seq = new_node_cnt - 9
-        #             node_id = f"{id_prefix}591{node_seq}0"
-        #         else:
-        #             node_id = f"{id_prefix}491{new_node_cnt}0"
-        #         jiedian.append({
-        #             "node_id": node_id,
-        #             "node_type": 12,
-        #             "symmetry_type": 0,
-        #             "X": item["x_3d"],
-        #             "Y": f"1{node1_id}",
-        #             "Z": f"1{node2_id}",
-        #         })
-        #         real_node_existing_2d_nodes.append({
-        #             "node_id": node_id,
-        #             "point_2d": item.get("point_2d"),
-        #         })
-        #
-        # # -----------------------------生成三类杆件--------------------------------------------------------------------------#
-        #
-        # node_to_members = find_ganjian_by_nodes(
-        #     real_node_existing_2d_nodes,
-        #     coordinatesBottom_data,
-        #     yuzhi,
-        # )
-        # member_to_nodes = defaultdict(list)
-        # for node_id, member_list in node_to_members.items():
-        #     for member_id in member_list:
-        #         member_to_nodes[member_id].append(node_id)
-        #
-        # for member_id, node_list in member_to_nodes.items():
-        #     if len(node_list) == 2:
-        #         ganjian.append({
-        #             "member_id": str(member_id),
-        #             "node1_id": node_list[0],
-        #             "node2_id": node_list[1],
-        #             "symmetry_type": 0,
-        #         })
+
+        generate_third_class_nodes_and_members(
+            coordinatesBottom_data, drawing_id, newx, pj, member_to_nodes,
+            rod_103_id, rod_104_id, 1, 0,
+            {
+                rod_103_id: (pj[drawing_id - 1][1][0], f"{jiandian_id + 20}"),
+                rod_104_id: (str(int(pj[drawing_id - 1][1][0]) + 2), f"{jiandian_id + 22}"),
+            },
+            id_prefix, ("491", "591"), 0, yuzhi,
+        )
 
         ############################################################################################################
         # 5. 添加一类杆件
@@ -1767,7 +2038,10 @@ def trans(
         }
         ganjian.append(new_ganjian)
 
-    # ===== GuLou 型 4 个担架对称性生成 =====
+
+
+
+   #===== GuLou 型 4 个担架对称性生成 =====
     if drawing_type == "GuLou" and count_txt_files(os.path.dirname(file_path)) == 4:
         for g in ganjian:
             if g.get("symmetry_type") == 2:
@@ -1778,7 +2052,7 @@ def trans(
             if j.get("symmetry_type") == 2:
                 j["symmetry_type"] = 4
 
-    # ===== ShangZi 型担架对称性生成 =====
+ #===== ShangZi 型担架对称性生成 =====
     if drawing_type == "ShangZi" and drawing_id == 2:
         for g in ganjian[ganjian_start:]:
             if g.get("symmetry_type") == 2:
@@ -1789,7 +2063,9 @@ def trans(
             if j.get("symmetry_type") == 2:
                 j["symmetry_type"] = 4
 
-    # ===== GanZi ，羊角形型担架对称性生成 =====
+
+
+#===== GanZi ，羊角形型担架对称性生成 =====
     if drawing_type == "GanZi" or drawing_type == "YangJiao":
         for g in ganjian:
             if g.get("symmetry_type") == 2:
@@ -1800,22 +2076,52 @@ def trans(
             if j.get("symmetry_type") == 2:
                 j["symmetry_type"] = 4
 
+    # 仅直流塔 03/04/05/06 专用骨架会返回连接组。work() 只使用
+    # 04/06 的返回值继续向外传递，普通担架仍返回 None。
+    if zhiliu_front_class1 is not None:
+        return zhiliu_front_class1.get("outer_connection_group")
+    return None
 
 def work(file_path, data, drawing_type, tashen_dir=None):
     # 担架和塔身合并的图纸（塔身目录下存在 01.txt，如 T7833/7837）担架编号需偏移 +2，
     # 避免担架与塔身的节点编号生成重复。
     id_offset = bool(tashen_dir) and os.path.exists(os.path.join(tashen_dir, "01.txt"))
 
-    for connection_index, (drawing_id, drawing_path) in enumerate(
-            list_stretcher_drawings(file_path)
-    ):
-        trans(
+    drawings = list_stretcher_drawings(file_path)
+    if drawing_type == "ZhiLiu":
+        # 复合担架必须先重建靠塔部分再重建外层部分，才能传递真实连接点。
+        execution_order = {
+            drawing_id: order
+            for order, drawing_id in enumerate((1, 2, 4, 3, 6, 5))
+        }
+        drawings.sort(
+            key=lambda item: execution_order.get(
+                item[0], len(execution_order) + item[0]
+            )
+        )
+
+    zhiliu_pj_overrides = {}
+    for connection_index, (drawing_id, drawing_path) in enumerate(drawings):
+        if drawing_type == "ZhiLiu":
+            # 直流塔在 trans() 中已经按实际图号建立 01..06 的 pj 映射；
+            # 执行顺序只负责让内段先于外段，不能再用执行序号改写图号索引。
+            connection_index = drawing_id - 1
+        outer_connection_group = trans(
             drawing_path,
             drawing_id,
             data,
             drawing_type,
             id_offset,
             connection_index,
+            zhiliu_pj_overrides,
         )
+        if drawing_type == "ZhiLiu" and outer_connection_group is not None:
+            # 04 的外端覆盖 03 使用的原始 pj[3]，06 的外端覆盖 05 使用
+            # 的原始 pj[2]；下一次 trans() 会在 pj 重排前应用该覆盖。
+            if drawing_id == 4:
+                zhiliu_pj_overrides[3] = outer_connection_group
+            elif drawing_id == 6:
+                zhiliu_pj_overrides[2] = outer_connection_group
+
 
     return jiedian, ganjian
