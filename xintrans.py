@@ -10,6 +10,7 @@ from zhiliu_near_front_reconstruction import (
     build_zhiliu_outer_front_class1,
     build_zhiliu_outer_front_second_class,
     detect_zhiliu_near_front_class1_rods,
+    detect_zhiliu_stretcher_connection_side,
 )
 
 
@@ -907,6 +908,10 @@ def trans(
     connection_index=None,
     zhiliu_pj_overrides=None,
     zhiliu_four_layout=False,
+    pj_index_config=None,
+    symmetry_config=None,
+    three_main_drawings=None,
+    compound_pairs=None,
 ):
     """
     参数:
@@ -919,6 +924,11 @@ def trans(
         zhiliu_four_layout: 是否使用 01/02 双主杆、03/04 三杆且四幅均
             直接连接塔身的四担架直流塔布局
     """
+    if three_main_drawings is None:
+        three_main_drawings = (3, 4) if zhiliu_four_layout else (4, 6)
+    if compound_pairs is None:
+        compound_pairs = {} if zhiliu_four_layout else {3: 4, 5: 6}
+
     # 记录本次担架处理前全局列表的长度，用于只对本担架新增的节点/杆件做后处理
     jiedian_start = len(jiedian)
     ganjian_start = len(ganjian)
@@ -948,28 +958,19 @@ def trans(
         pj.append(negative_group)
 
 
-    # 04/06 完成后会把各自外端连接点写回原始 pj 槽位，使随后执行的
-    # 03/05 把这些点当作内端连接点；其他图纸类型不进入此分支。
-    if drawing_type == "ZhiLiu" and zhiliu_pj_overrides:
-        pj = list(pj)
-        for pj_index, connection_group in zhiliu_pj_overrides.items():
-            if pj_index < 0 or pj_index >= len(pj):
-                raise IndexError(
-                    f"直流塔复合担架连接点槽位不存在: pj[{pj_index}]"
-                )
-            pj[pj_index] = connection_group
-
     # ===== 担架索引修正 =====
-    if drawing_type == "ShangZi":
+    if pj_index_config is not None:
+        pj = [pj[i] for i in pj_index_config]
+    elif drawing_type == "ShangZi":
         pj = [pj[i] for i in (0, 2)]
     elif drawing_type == "GanZi":
         # 7837/01 位于塔身左侧，7837/02 位于塔身右侧。
         pj = [pj[i] for i in (1, 2)]
     # J1,Z1
-    elif drawing_type == "GuLou" and count_txt_files(os.path.dirname(file_path)) == 4:
+    elif drawing_type == "GuXing" and count_txt_files(os.path.dirname(file_path)) == 4:
         pj = [pj[i] for i in (0, 2, 4, 6)]
     # J3,J4
-    elif drawing_type == "GuLou" and count_txt_files(os.path.dirname(file_path)) == 8:
+    elif drawing_type == "GuXing" and count_txt_files(os.path.dirname(file_path)) == 8:
         if is_first_stretcher_apex_on_left(file_path, drawing_type):
             pj = [pj[i] for i in (1, 0, 3, 2, 5, 4, 7, 6)]
     elif drawing_type == "YangJiao":
@@ -989,6 +990,8 @@ def trans(
         pj = [pj[i] for i in (1, 0, 3, 3, 2, 2)]
 
     pj = align_connection_groups(pj, drawing_id, connection_index)
+    if drawing_id in zhiliu_pj_overrides:
+        pj[drawing_id - 1] = zhiliu_pj_overrides[drawing_id]
 
 
     # 担架编号偏移：担架和塔身合并的图纸（如 T7833/7837，塔身目录下存在 01.txt）担架从 3 号起，
@@ -1028,17 +1031,23 @@ def trans(
     if drawing_type == "GanZi":
         jiandian_id = (id_prefix * 100 + 1) * 100 + 70
 
-    is_four_rod_stretcher = (
-        drawing_type == "ZhiLiu"
-        and zhiliu_four_layout
-        and drawing_id in (3, 4)
+    is_three_main_stretcher = (
+        drawing_type == "ZhiLiu" and drawing_id in three_main_drawings
     )
-    if is_four_rod_stretcher:
+    is_compound_outer_stretcher = (
+        drawing_type == "ZhiLiu" and drawing_id in compound_pairs
+    )
+    if is_three_main_stretcher:
         four_class1_roles = detect_zhiliu_near_front_class1_rods(
             coordinatesFront_data, yuzhi
         )
         rod_front_a, rod_front_b = four_class1_roles["main_rods"]
-        connection_side = "right" if drawing_id == 3 else "left"
+        connection_side = detect_zhiliu_stretcher_connection_side(
+            coordinatesFront_data,
+            (rod_front_a, rod_front_b),
+            "three_main",
+            yuzhi,
+        )
         endpoint_selector = min if connection_side == "left" else max
         upper_front_rod, lower_front_rod = sorted(
             (rod_front_a, rod_front_b),
@@ -1093,19 +1102,14 @@ def trans(
         jiedian.append(new_node)
         # 04/06 是直接靠塔的内层担架：保留底视图算出的水平主杆外端，
         # 再由专用模块根据正视图建立两根主杆、一根副杆及其真实端点。
-        if drawing_type == "ZhiLiu" and (
-            drawing_id in (4, 6) or is_four_rod_stretcher
-        ):
+        if is_three_main_stretcher:
             zhiliu_front_class1 = build_zhiliu_near_front_class1(
                 coordinatesFront_data,
                 pj[drawing_id - 1],
                 jiandian_id,
                 (newx, newy, newz),
                 yuzhi,
-                (
-                    "right" if drawing_id == 3 else "left"
-                    if is_four_rod_stretcher else None
-                ),
+                connection_side,
             )
             zhiliu_projected_frames = (
                 build_zhiliu_near_projected_class1_frames(
@@ -1118,7 +1122,13 @@ def trans(
             )
         # 03/05 是复合担架的外层：内端使用 04/06 回传的连接点，
         # 上、下外端仍分别由顶视图、底视图的原有尖点算法提供。
-        elif drawing_type == "ZhiLiu" and drawing_id in (3, 5):
+        elif is_compound_outer_stretcher:
+            connection_side = detect_zhiliu_stretcher_connection_side(
+                coordinatesFront_data,
+                (rod_front_a, rod_front_b),
+                "compound_outer",
+                yuzhi,
+            )
             upper_remote_xyz = calc_jiandian_xyz(
                 coordinatesOverhead_data,
                 drawing_id,
@@ -1133,7 +1143,7 @@ def trans(
                 jiandian_id,
                 (newx, newy, newz),
                 upper_remote_xyz,
-                "right" if drawing_id == 3 else "left",
+                connection_side,
             )
             zhiliu_projected_frames = (
                 build_zhiliu_near_projected_class1_frames(
@@ -1151,7 +1161,7 @@ def trans(
         # 只要专用一类骨架存在，正视图的二类结构也交给直流塔模块；
         # 普通图纸继续进入下面完全不变的双主杆通用流程。
         if zhiliu_front_class1 is not None:
-            if drawing_id in (3, 5) and not is_four_rod_stretcher:
+            if is_compound_outer_stretcher:
                 zhiliu_front_second_class = (
                     build_zhiliu_outer_front_second_class(
                         coordinatesFront_data,
@@ -1306,8 +1316,7 @@ def trans(
                 zhiliu_front_second_class.get("nodes_2d")
                 if (
                     zhiliu_front_second_class is not None
-                    and drawing_id in (3, 5)
-                    and not is_four_rod_stretcher
+                    and is_compound_outer_stretcher
                 )
                 else None
             ),
@@ -1315,8 +1324,7 @@ def trans(
                 zhiliu_front_class1["endpoint_xyz"][rod_front_a]
                 if (
                     zhiliu_front_class1 is not None
-                    and drawing_id in (3, 5)
-                    and not is_four_rod_stretcher
+                    and is_compound_outer_stretcher
                 )
                 else None
             ),
@@ -2078,8 +2086,19 @@ def trans(
 
 
 
-   #===== GuLou 型 4 个担架对称性生成 =====
-    if drawing_type == "GuLou" and count_txt_files(os.path.dirname(file_path)) == 4:
+    # 手动开启时，对当前所有担架新增的数据生成对称性。
+    if symmetry_config is True:
+        for g in ganjian[ganjian_start:]:
+            if g.get("symmetry_type") == 2:
+                g["symmetry_type"] = 4
+            elif g.get("symmetry_type") == 0:
+                g["symmetry_type"] = 1
+        for j in jiedian[jiedian_start:]:
+            if j.get("symmetry_type") == 2:
+                j["symmetry_type"] = 4
+
+   #===== GuXing 型 4 个担架对称性生成 =====
+    if symmetry_config is None and drawing_type == "GuXing" and count_txt_files(os.path.dirname(file_path)) == 4:
         for g in ganjian:
             if g.get("symmetry_type") == 2:
                 g["symmetry_type"] = 4
@@ -2090,7 +2109,7 @@ def trans(
                 j["symmetry_type"] = 4
 
  #===== ShangZi 型担架对称性生成 =====
-    if drawing_type == "ShangZi" and drawing_id == 2:
+    if symmetry_config is None and drawing_type == "ShangZi" and drawing_id == 2:
         for g in ganjian[ganjian_start:]:
             if g.get("symmetry_type") == 2:
                 g["symmetry_type"] = 4
@@ -2103,7 +2122,7 @@ def trans(
 
 
 #===== GanZi ，羊角形型担架对称性生成 =====
-    if drawing_type == "GanZi" or drawing_type == "YangJiao":
+    if symmetry_config is None and (drawing_type == "GanZi" or drawing_type == "YangJiao"):
         for g in ganjian:
             if g.get("symmetry_type") == 2:
                 g["symmetry_type"] = 4
@@ -2119,27 +2138,48 @@ def trans(
         return zhiliu_front_class1.get("outer_connection_group")
     return None
 
-def work(file_path, data, drawing_type, tashen_dir=None):
+def work(
+    file_path, data, drawing_type, tashen_dir=None, pj_index_config=None,
+    symmetry_config=None, three_main_drawings=None, compound_pairs=None,
+):
     # 担架和塔身合并的图纸（塔身目录下存在 01.txt，如 T7833/7837）担架编号需偏移 +2，
     # 避免担架与塔身的节点编号生成重复。
     id_offset = bool(tashen_dir) and os.path.exists(os.path.join(tashen_dir, "01.txt"))
 
     drawings = list_stretcher_drawings(file_path)
+    drawing_ids = {drawing_id for drawing_id, _ in drawings}
     zhiliu_four_layout = (
-        drawing_type == "ZhiLiu"
-        and {drawing_id for drawing_id, _ in drawings} == {1, 2, 3, 4}
+        drawing_type == "ZhiLiu" and drawing_ids == {1, 2, 3, 4}
     )
-    if drawing_type == "ZhiLiu" and not zhiliu_four_layout:
-        # 复合担架必须先重建靠塔部分再重建外层部分，才能传递真实连接点。
-        execution_order = {
-            drawing_id: order
-            for order, drawing_id in enumerate((1, 2, 4, 3, 6, 5))
-        }
-        drawings.sort(
-            key=lambda item: execution_order.get(
-                item[0], len(execution_order) + item[0]
-            )
+    if compound_pairs is None:
+        compound_pairs = {} if zhiliu_four_layout else {3: 4, 5: 6}
+    else:
+        compound_pairs = dict(compound_pairs)
+
+    if three_main_drawings is None:
+        three_main_drawings = (3, 4) if zhiliu_four_layout else (4, 6)
+    three_main_drawings = set(three_main_drawings)
+
+    configured_ids = three_main_drawings | set(compound_pairs) | set(compound_pairs.values())
+    missing_ids = configured_ids - drawing_ids
+    if drawing_type == "ZhiLiu" and missing_ids:
+        raise ValueError(f"直流塔手动配置包含不存在的图纸: {sorted(missing_ids)}")
+    missing_inner_ids = set(compound_pairs.values()) - three_main_drawings
+    if drawing_type == "ZhiLiu" and missing_inner_ids:
+        raise ValueError(
+            f"复合担架的靠塔内层图纸必须配置为三主杆: {sorted(missing_inner_ids)}"
         )
+
+    if drawing_type == "ZhiLiu" and compound_pairs:
+        # 复合担架必须先重建靠塔部分再重建外层部分，才能传递真实连接点。
+        execution_ids = []
+        for drawing_id, _ in drawings:
+            inner_id = compound_pairs.get(drawing_id)
+            if inner_id is not None and inner_id not in execution_ids:
+                execution_ids.append(inner_id)
+            if drawing_id not in execution_ids:
+                execution_ids.append(drawing_id)
+        drawings.sort(key=lambda item: execution_ids.index(item[0]))
 
     zhiliu_pj_overrides = {}
     for connection_index, (drawing_id, drawing_path) in enumerate(drawings):
@@ -2156,18 +2196,18 @@ def work(file_path, data, drawing_type, tashen_dir=None):
             connection_index,
             zhiliu_pj_overrides,
             zhiliu_four_layout,
+            pj_index_config,
+            symmetry_config,
+            three_main_drawings,
+            compound_pairs,
         )
         if (
             drawing_type == "ZhiLiu"
-            and not zhiliu_four_layout
             and outer_connection_group is not None
         ):
-            # 04 的外端覆盖 03 使用的原始 pj[3]，06 的外端覆盖 05 使用
-            # 的原始 pj[2]；下一次 trans() 会在 pj 重排前应用该覆盖。
-            if drawing_id == 4:
-                zhiliu_pj_overrides[3] = outer_connection_group
-            elif drawing_id == 6:
-                zhiliu_pj_overrides[2] = outer_connection_group
+            for outer_id, inner_id in compound_pairs.items():
+                if drawing_id == inner_id:
+                    zhiliu_pj_overrides[outer_id] = outer_connection_group
 
 
     return jiedian, ganjian

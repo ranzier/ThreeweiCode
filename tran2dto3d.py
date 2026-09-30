@@ -2,6 +2,10 @@ import xintrans
 import tower_body_reconstruction
 import stretcher_tower_connection
 import yangjiao_pinjie
+from member_specifications import (
+    add_member_specifications,
+    load_member_specifications,
+)
 import pandas as pd
 import os
 
@@ -99,10 +103,10 @@ def create_excel_pandas(nodes, members, filename='structure_data.xlsx'):
 
         # 创建杆件DataFrame
         members_df = pd.DataFrame(members)
-        members_df = members_df[['member_id', 'node1_id', 'node2_id', 'symmetry_type']]
-        members_df.columns = ['杆件编号', '起点节点', '终点节点', '对称性']
-        # members_df = members_df[['member_id','node1_id', 'node2_id', 'specifications','symmetry_type']]
-        # members_df.columns = ['杆件编号','起点节点', '终点节点', '规格','对称性']
+        members_df = members_df[
+            ['member_id', 'node1_id', 'node2_id', 'symmetry_type', 'specifications']
+        ]
+        members_df.columns = ['杆件编号', '起点节点', '终点节点', '对称性', '规格']
 
         # 写入Excel文件
         with pd.ExcelWriter(filename, engine='openpyxl') as writer:
@@ -124,16 +128,18 @@ def format_xyz_coordinates(data):
     return data
 
 
-def tran2dto3d(danjia_dir, tashen_dir, project_path, savepath_ui, drawing_type):
-    # 添加杆件的规格，另外记得在上面杆件代码中添加
-    # from v7 import ImageProcessor
-    # numandtableDetector = ImageProcessor()
-    # specs = {}
-    # for root, dirs, files in os.walk(r"D:\Sanwei\table\1E2-SDJ"):
-    #     for file in files:
-    #         file_path = os.path.join(root, file)
-    #         specs.update(numandtableDetector.extract_table_specs(file_path))
-
+def tran2dto3d(
+        danjia_dir,
+        tashen_dir,
+        project_path,
+        savepath_ui,
+        drawing_type,
+        pj_index_config=None,
+        symmetry_config=None,
+        three_main_drawings=None,
+        compound_pairs=None,
+        specifications_path=None,
+):
     ganjian_tashen, jiedian_tashen, pinjie_tashen = tower_body_reconstruction.build_tower_body(
         tashen_dir, drawing_type=drawing_type
     )
@@ -149,16 +155,35 @@ def tran2dto3d(danjia_dir, tashen_dir, project_path, savepath_ui, drawing_type):
             danjia_dir, tashen_dir, jiedian_tashen, ganjian_tashen
         )
 
-    jiedian_danjia, ganjian_danjia = xintrans.work(danjia_dir, pinjie_tashen, drawing_type, tashen_dir)
+    jiedian_danjia, ganjian_danjia = xintrans.work(
+        danjia_dir, pinjie_tashen, drawing_type, tashen_dir,
+        pj_index_config, symmetry_config, three_main_drawings, compound_pairs
+    )
     jiedian = jiedian_danjia + jiedian_tashen
     jiedian = format_xyz_coordinates(jiedian)
     savepath = os.path.join(project_path, "3d_result")
     if not os.path.exists(savepath):
         os.makedirs(savepath)
+    specifications = (
+        load_member_specifications(specifications_path)
+        if specifications_path
+        else {}
+    )
+    missing_danjia = add_member_specifications(
+        ganjian_danjia,
+        specifications,
+        prefer_numeric_instance_suffix=True,
+    )
+    missing_tashen = add_member_specifications(ganjian_tashen, specifications)
     ganjian = ganjian_danjia + ganjian_tashen
 
-    # for item in ganjian:
-    #     item['specifications'] = specs[item['member_id']]
+    if specifications_path:
+        missing_member_ids = sorted(set(missing_danjia + missing_tashen))
+        if missing_member_ids:
+            print(
+                "警告：以下杆件在规格文件中没有匹配项，规格将留空："
+                + ", ".join(missing_member_ids)
+            )
 
     create_excel_pandas(jiedian, ganjian, os.path.join(savepath, 'chushi_data.xlsx'))
     create_excel_pandas(jiedian, ganjian, os.path.join(savepath_ui, 'chushi_data.xlsx'))
