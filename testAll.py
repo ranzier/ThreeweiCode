@@ -26,6 +26,10 @@ tashen_dir = r"D:\Sanwei\zuobiao\TaShen\JC27302"
 project_path = r"D:\Sanwei\output_path"
 savepath_ui = r"D:\Sanwei\output_path\savepath_ui"
 
+# specifications_path = r"D:\Sanwei\table\1E2-SDJ\guige.txt"
+# specifications_path = r"D:\Sanwei\table\781\guige.txt"
+# specifications_path = r"D:\Sanwei\table\7837\guige.txt"
+# specifications_path = r"D:\Sanwei\table\Y7850\guige.txt"
 specifications_path = r"D:\Sanwei\table\JC27302\guige.txt"
 
 

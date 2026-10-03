@@ -501,53 +501,23 @@ def _build_members_from_node_records(
             print(f"[警告] 杆件 {spec['member_id']} 找到 {len(endpoints)} 个端点，已跳过")
             continue
 
-        preferred = list(spec["preferred_nodes"])
-        ordered = [node_id for node_id in preferred if node_id in endpoints]
-        ordered.extend(node_id for node_id in endpoints if node_id not in ordered)
-        endpoint_pairs = [(ordered[0], ordered[1])]
-        if len(endpoints) > 2:
-            if resolve_node_xyz is None:
-                print(
-                    f"[警告] 杆件 {spec['member_id']} 找到 {len(endpoints)} 个端点，"
-                    "但没有坐标解析器，已跳过"
-                )
-                continue
-            start_point = resolve_node_xyz(ordered[0])
-            end_point = resolve_node_xyz(ordered[1])
-            if start_point is None or end_point is None:
-                print(f"[警告] 杆件 {spec['member_id']} 的分段端点无法解析，已跳过")
-                continue
-            direction = tuple(end_point[index] - start_point[index] for index in range(3))
-            length_squared = sum(value * value for value in direction)
-            if length_squared <= 1e-18:
-                print(f"[警告] 杆件 {spec['member_id']} 两端重合，已跳过")
-                continue
-
-            positioned = []
-            for node_id in endpoints:
-                point = resolve_node_xyz(node_id)
-                if point is None:
-                    continue
-                parameter = sum(
-                    (point[index] - start_point[index]) * direction[index]
-                    for index in range(3)
-                ) / length_squared
-                positioned.append((parameter, str(node_id)))
-            positioned.sort(key=lambda item: (item[0], item[1]))
-            endpoint_pairs = [
-                (positioned[index][1], positioned[index + 1][1])
-                for index in range(len(positioned) - 1)
-                if positioned[index][1] != positioned[index + 1][1]
-            ]
+        # Intersections and snapped attachment points remain linked to the
+        # member for node reuse, but they must not split one physical member
+        # into several exported rows.  Always export the original registered
+        # endpoints stored in ``preferred_nodes``.
+        preferred = [str(node_id) for node_id in spec["preferred_nodes"]]
+        if len(preferred) < 2 or preferred[0] == preferred[1]:
+            print(f"[警告] 杆件 {spec['member_id']} 的原始端点无效，已跳过")
+            continue
+        endpoint_pairs = [(preferred[0], preferred[1])]
 
         source_member_id = str(spec["member_id"])
         for node1_id, node2_id in endpoint_pairs:
             instance_index = source_id_seen.get(source_member_id, 0) + 1
             source_id_seen[source_member_id] = instance_index
 
-            # A single front drawing exports one front-face family and one
-            # rotated side-face family. Splitting at real contacts can create
-            # further physical instances; every row therefore needs a unique
+            # A single front drawing can export a front-face family and one or
+            # more rotated side-face families. Every family needs a unique,
             # collision-safe ID while retaining the source ID prefix.
             output_member_id = source_member_id
             if instance_index > 1:
@@ -1260,16 +1230,16 @@ def single_view0201(
             endpoint_infos[1].get("host_kind"),
             endpoint_infos[1].get("host_key"),
         )
-        use_explicit_mirror = member_symmetry_type == 1
+        has_mirrored_side = member_symmetry_type == 1
         add_member(
             member_id,
-            0 if use_explicit_mirror else member_symmetry_type,
+            member_symmetry_type,
             side_node1,
             side_node2,
             variant=variant,
         )
         segments = [(str(side_node1), str(side_node2))]
-        if use_explicit_mirror:
+        if has_mirrored_side:
             mirrored_node1 = _reuse_or_add_side_node(
                 node_base,
                 _symmetry_point((y1, -x1, z1), 1),
@@ -1284,13 +1254,9 @@ def single_view0201(
                 endpoint_infos[1].get("host_kind"),
                 endpoint_infos[1].get("host_key"),
             )
-            add_member(
-                member_id,
-                0,
-                mirrored_node1,
-                mirrored_node2,
-                variant=variant.replace("-side", "-mirror-side"),
-            )
+            # Preserve the mirrored endpoints for downstream attachment
+            # lookup. The side seed above uses symmetry type 1, so its mirror
+            # must not be emitted as another member row.
             segments.append((str(mirrored_node1), str(mirrored_node2)))
         return {
             "endpoints": segments[0],

@@ -15,21 +15,27 @@ def run_tests() -> None:
         "104": [(-60.0, 800.0), (75.0, 500.0)],
     }
 
-    members, nodes = transform.single_view0201(coordinates, front_only=False)
+    members, nodes, debug_nodes = transform.single_view0201(
+        coordinates,
+        front_only=False,
+        return_debug_nodes=True,
+    )
+    left_main = next(
+        member for member in members if str(member["member_id"]) == "101"
+    )
     left_main_endpoints = {
-        str(member[key])
-        for member in members
-        if str(member["member_id"]).split("_", 1)[0] == "101"
-        for key in ("node1_id", "node2_id")
+        str(left_main["node1_id"]),
+        str(left_main["node2_id"]),
     }
-
-    assert {"10110", "10410", "10120"}.issubset(left_main_endpoints), members
+    assert left_main_endpoints == {"10110", "10120"}, members
     points = _resolve_single_view_points(nodes)
     start = points["10110"]
     end = points["10120"]
     direction = tuple(end[index] - start[index] for index in range(3))
     length_squared = sum(value * value for value in direction)
-    for node_id in left_main_endpoints:
+    # The snapped side attachment is retained as a reusable node on the host
+    # line, but the host itself must remain one endpoint-to-endpoint member.
+    for node_id in left_main_endpoints | {"10410"}:
         point = points[node_id]
         parameter = sum(
             (point[index] - start[index]) * direction[index]
@@ -40,17 +46,19 @@ def run_tests() -> None:
             for index in range(3)
         )
         assert math.dist(point, projected) <= 1e-9, (node_id, point, projected)
-    side_members = [
+    source_members = [
         member
         for member in members
         if str(member["member_id"]).startswith("104")
     ]
+    assert [str(member["member_id"]) for member in source_members] == [
+        "104",
+        "104_2",
+    ], members
     assert any(
-        left_main_endpoints.intersection(
-            {str(row["node1_id"]), str(row["node2_id"])}
-        )
-        for row in side_members
-    ), side_members
+        any(link.endswith("|tier2-side") for link in node["_member_links"])
+        for node in debug_nodes
+    ), debug_nodes
 
     # A point can be inside a horizontal/X member while still lying within
     # the drawing tolerance of a tier-1 rod.  Host class must win before the
@@ -81,23 +89,22 @@ def run_tests() -> None:
         "203": [(100.0, 0.0), (50.0, 1000.0)],
         "204": [(-75.0, 500.0), (72.5, 550.0)],
     }
-    close_members, _ = transform.single_view0201(
+    close_members, _, close_debug_nodes = transform.single_view0201(
         close_attachment_coordinates,
         front_only=False,
         main_rod_ids=["201", "203"],
+        return_debug_nodes=True,
     )
-    front_member = next(
-        member for member in close_members if str(member["member_id"]) == "204"
-    )
-    side_member = next(
-        member for member in close_members if str(member["member_id"]) == "204_2"
-    )
-    assert {
-        str(front_member["node1_id"]),
-        str(front_member["node2_id"]),
-    }.intersection(
-        {str(side_member["node1_id"]), str(side_member["node2_id"])}
-    ), (front_member, side_member)
+    assert [
+        str(member["member_id"])
+        for member in close_members
+        if str(member["member_id"]).startswith("204")
+    ] == ["204", "204_2"], close_members
+    assert any(
+        any(link.endswith("|tier2-main") for link in node["_member_links"])
+        and any(link.endswith("|tier2-side") for link in node["_member_links"])
+        for node in close_debug_nodes
+    ), close_debug_nodes
 
     print("single-view cross-face tier-1 joint: passed")
 
